@@ -2,7 +2,7 @@ import os,json,pathlib,urllib.request,urllib.error,hashlib,uuid,sys,xml.etree.El
 from html.parser import HTMLParser
 work=pathlib.Path(os.environ['SEO_WORK']);origin='https://yasoyahonten.awaiaune.com';name='yasoya-honten-payments';root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/'+name;auth={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']}
 active_paths=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
-protected=['/checkout.html','/js/cart.js','/js/admin-management.js','/js/managed-product.js','/css/editorial-v41-home.css','/js/store-config.js','/api/catalog','/contact.html','/privacy-policy.html','/tokushoho.html','/project']
+protected=['/checkout','/contact','/privacy-policy','/checkout.html','/js/cart.js','/js/admin-management.js','/js/managed-product.js','/css/editorial-v41-home.css','/js/store-config.js','/api/catalog','/contact.html','/privacy-policy.html','/tokushoho.html','/project']
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*a,**kw):return None
 opener=urllib.request.build_opener(NoRedirect)
@@ -28,7 +28,7 @@ def public(p,ua='Mozilla/5.0 YASOYA-SEO-Verification/20261208',method='GET'):
  with r:return {'status':r.status,'headers':{k.lower():v for k,v in r.headers.items()},'body':r.read().decode('utf-8')}
 def capture():return {p:public(p) for p in active_paths+protected+['/sitemap.xml','/robots.txt']}
 if sys.argv[1]=='capture':
- before=capture();assert all(before[p]['status']==200 for p in before),{p:v['status'] for p,v in before.items()};save('before.json',before);print('Captured live HTML, checkout, catalog and protected assets for verification');raise SystemExit()
+ before=capture();save('before.json',before);assert all(before[p]['status']==200 for p in active_paths+['/api/catalog','/sitemap.xml','/robots.txt']);assert all(v['status'] in [200,301,302,307,308] for v in before.values()),{p:v['status'] for p,v in before.items()};print('Captured live HTML, checkout, catalog and protected assets for verification');raise SystemExit()
 manifest=json.loads((work/'backup/manifest.json').read_text());old=json.loads((work/'backup/version.json').read_text());config=json.loads((work/'backup/settings.json').read_text());proof=json.loads((work/'candidate/patch-receipt.json').read_text());baseline=manifest['version'];receipt={'baseline':baseline,'state':'preflight','checks':[]};save('deployment.json',receipt)
 assert proof['baseline']==baseline and proof['reverse_patch_matches_live'];assert active()==baseline,'Concurrent production change'
 assert bfp(api('/versions/'+baseline))==bfp(old);assert settings(api('/settings'))==settings(config)
@@ -72,7 +72,7 @@ def smoke():
  before=json.loads((work/'before.json').read_text());after=capture();save('after.json',after)
  for p in protected:
   # Anchors in informational HTML are normalized; compare their full text separately.
-  assert after[p]['status']==before[p]['status'],p
+  assert after[p]['status']==before[p]['status'] and after[p]['headers'].get('location')==before[p]['headers'].get('location'),p
   if 'text/html' not in before[p]['headers'].get('content-type','') or p=='/checkout.html':assert after[p]['body']==before[p]['body'],p
   else:
    a=HTML();a.feed(before[p]['body']);b=HTML();b.feed(after[p]['body']);assert a.text==b.text,p
