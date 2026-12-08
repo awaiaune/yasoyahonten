@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      SEO_WORK: ${{ runner.temp }}/yasoya-seo-release
-      SEO_DEPS: ${{ runner.temp }}/yasoya-seo-deps
+      SEO_WORK: /tmp/yasoya-seo-release
+      SEO_DEPS: /tmp/yasoya-seo-deps
     steps:
       - uses: actions/checkout@v4
         with:
