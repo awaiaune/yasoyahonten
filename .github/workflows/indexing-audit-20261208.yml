@@ -1,4 +1,4 @@
-name: Read-only production SEO audit
+name: Read-only production SEO audit after repair
 on:
   push:
     branches: [audit/indexing-20261208]
@@ -76,6 +76,12 @@ jobs:
               if 'noindex' in str(r.get('x_robots_tag',[])+r.get('meta_robots',[])).lower(): warnings.append([r['agent'],r['url'],'noindex'])
               if r.get('cf_mitigated'): warnings.append([r['agent'],r['url'],'Cloudflare mitigation'])
           print('WARNINGS:',json.dumps(warnings,ensure_ascii=False))
+          assert not warnings, warnings
+          expected={'/index.html':(301,base+'/'),'/products.html':(301,base+'/products'),'/products/lemonbalm.html':(301,base+'/products/lemonbalm10.html'),'/products/yomogi.html':(301,base+'/products/yomogi10.html'),'/products/goldenrod.html':(410,None)}
+          for r in results:
+              path=urllib.parse.urlsplit(r['url']).path
+              if path in expected: assert (r.get('status'),r.get('location'))==expected[path],r
+              if r['url']=='http://yasoyahonten.awaiaune.com/': assert (r.get('status'),r.get('location'))==(301,base+'/'),r
           print('Googlebot user-agent simulation only; not a verified Google IP. No deployment or state changes.')
           with open('seo-audit.json','w') as f: json.dump({'results':results,'warnings':warnings},f,ensure_ascii=False,indent=2)
           PY
@@ -110,8 +116,7 @@ jobs:
            parts.append({'name':n,'type':p.get_content_type(),'filename':p.get_filename() or n,'sha256':hashlib.sha256(d).hexdigest(),'size':len(d)})
            if 'javascript' in p.get_content_type() and not n.endswith('.map'):
             s=d.decode();start=s.index('// worker/src/management/seo.js');end=s.index('// worker/src/management/v53-render.js',start)
-            print('LIVE SEO SECTION:',s[start:end],flush=True)
-            print('LIVE ENTRY:',s[s.index('var storefront_worker_default ='):][-6500:],flush=True)
+            print('Current SEO bundle inspected; module bytes:',len(d),flush=True)
           save('deployments.json',deps);save('version.json',version);save('settings.json',settings);save('manifest.json',{'worker':name,'version':vid,'parts':parts})
           assert get(base+'/deployments')['deployments'][0]['versions']==v,'Live changed during snapshot'
           print('BACKUP:',vid,'PARTS:',json.dumps(parts),flush=True)
