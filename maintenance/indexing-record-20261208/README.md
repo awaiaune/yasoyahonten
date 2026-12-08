@@ -41,3 +41,18 @@ Google chooses when and whether to index eligible pages. Passing technical check
 - [Original production code/configuration backup](https://github.com/awaiaune/yasoyahonten/actions/runs/47958442618/artifacts/16120849242)
 - [Full before/after pages, candidate, backup and deployment receipt](https://github.com/awaiaune/yasoyahonten/actions/runs/47958442618/artifacts/16123190080)
 - Artifacts retained for 90 days. The original bundle also remains in `maintenance/home-polish-record-20261123/storefront-worker.js`; the deterministic SEO patch is committed with the release workflow.
+
+## Completed authenticated Cloudflare security review
+
+After the owner signed in on 2026-12-08, the live `awaiaune.com` dashboard confirmed:
+
+- Under Attack Mode: off.
+- Bot Fight Mode: off.
+- AI Labyrinth: off.
+- Search crawler access policy: **Allow (do not block)**; Bot Preference Sync: off.
+- Custom security rules: 0/5; rate limiting rules: 0/1; no additional managed rules created in the security-rule list. Cloudflare's built-in default protections remain active.
+- Browser Integrity Check: on, retained without weakening security.
+- Security Analytics, last 24 hours, Verified Bot Category = Search Engine Crawler: 54 zone-wide requests, **0 mitigated**, 50 served by Cloudflare and 4 by origin. These are dashboard analytics subject to sampling, not a guarantee about every historic or future request.
+- A sample request at **2026-12-08 09:30:19 JST** to `yasoyahonten.awaiaune.com/` was categorized as a verified Search Engine Crawler; request details showed **ASN 15169 — Google LLC**, the **Googlebot/2.1** user agent, and **Not mitigated**. Actual Googlebot access was therefore observed independently of the deployment's user-agent simulation. This sample preceded the SEO deployment and establishes access, not successful indexing.
+
+No Googlebot-blocking configuration or mitigation was found in the inspected settings and time window. No WAF/Bot security settings were changed. Review source: Cloudflare dashboard, Security → Settings / Security rules / Analytics; the filtered analytics tab was retained for review.
