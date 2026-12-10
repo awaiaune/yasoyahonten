@@ -1,0 +1,45 @@
+name: One-time repository branch archive before consolidation
+on:
+  push:
+    branches: [audit/indexing-20261208]
+    paths: ['.github/workflows/branch-archive-20261211.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Archive all remote branch tips and their reachable Git history
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/branch-archive"
+          git clone --mirror "https://github.com/$REPO.git" "$RUNNER_TEMP/repo.git"
+          git -C "$RUNNER_TEMP/repo.git" for-each-ref --format='%(objectname) %(refname)' refs/heads/ > "$RUNNER_TEMP/branch-archive/branches.txt"
+          git -C "$RUNNER_TEMP/repo.git" bundle create "$RUNNER_TEMP/branch-archive/branches.bundle" --branches --tags
+          git -C "$RUNNER_TEMP/repo.git" bundle verify "$RUNNER_TEMP/branch-archive/branches.bundle"
+          git bundle list-heads "$RUNNER_TEMP/branch-archive/branches.bundle" > "$RUNNER_TEMP/branch-archive/bundle-refs.txt"
+          python3 - <<'PY'
+          import pathlib,os
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'branch-archive'
+          branches=set((p/'branches.txt').read_text().splitlines())
+          bundled=set((p/'bundle-refs.txt').read_text().splitlines())
+          assert branches and branches <= bundled, 'Branch backup incomplete'
+          print('Verified branch heads:',len(branches))
+          print('\n'.join(sorted(branches)))
+          PY
+          cat > "$RUNNER_TEMP/branch-archive/RESTORE.txt" <<'EOF'
+          This archive preserves the listed branch tips and reachable Git objects.
+          To restore locally: git clone --mirror branches.bundle restored.git
+          Then inspect refs/heads and push only individually approved restored branches.
+          This is NOT a backup of Cloudflare runtime settings, D1, assets, or secrets.
+          No branch has been deleted, and no production settings have changed.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pre-consolidation-git-branch-archive
+          path: ${{ runner.temp }}/branch-archive/
+          retention-days: 90
