@@ -1,0 +1,84 @@
+name: Test consolidated Worker candidate without deploying
+on:
+  push:
+    branches: [audit/indexing-20261208]
+    paths: ['.github/workflows/split-worker-runtime-test-20261211.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: split-worker-consolidation-candidate
+          run-id: 48653292521
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Run offline runtime tests against the verified baseline
+        run: |
+          npm install --no-save miniflare@4
+          cat > test.mjs <<'JS'
+          import {Miniflare} from 'miniflare';
+          import {readFile} from 'node:fs/promises';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const origin='https://yasoyahonten.awaiaune.com';
+          const baseline=await readFile('production/storefront-worker.js','utf8');
+          const candidate=await readFile('candidate/candidate-storefront-worker.js','utf8');
+          const receipt=JSON.parse(await readFile('candidate/result.json','utf8'));
+          assert.equal(hash(baseline),'528646ad73e59c08ba7cd273aedee57b7f909dda402befeac2f69b7fd7ecacbd');
+          assert.equal(hash(candidate),'c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100');
+          const bindings={SITE_URL:origin,RUNTIME_TIER:'production',SQUARE_ENVIRONMENT:'production',SQUARE_LOCATION_ID:'LQ693S4H2NBZ8',PRODUCTION_WORKER_NAME:'yasoya-honten-payments',PRODUCTION_STOREFRONT_ENABLED:'1',PRODUCTION_ADMIN_ORIGIN:'https://admin.awaiaune.com'};
+          const fixture='\nproductionIdentity=()=>{};productionDatabase=async()=>{};Store.prototype.publicProducts=async()=>[];Store.prototype.products=async()=>[];Store.prototype.retiredProductIds=async()=>new Set();';
+          const make=source=>new Miniflare({modules:true,script:source+fixture,compatibilityDate:'2026-08-04',bindings,serviceBindings:{ASSETS:()=>new Response('fixture asset',{headers:{'content-type':'text/plain'}})},outboundService:()=>{throw Error('External requests forbidden in offline tests')}});
+          const a=make(baseline),b=make(candidate);
+          const request=(mf,p,method='GET')=>mf.dispatchFetch(p.startsWith('http')?p:origin+p,{method,redirect:'manual'});
+          try {
+            for(const f of receipt.files){
+              const expected=await readFile('candidate/public-files/'+f.path.slice(1));
+              assert.equal(hash(expected),f.sha256);
+              const r=await request(b,f.path);
+              assert.equal(r.status,200,f.path);
+              assert.equal(hash(Buffer.from(await r.arrayBuffer())),f.sha256,f.path);
+              for(const [k,v] of Object.entries(f.headers)) assert.equal(r.headers.get(k),v,f.path+' '+k);
+              const head=await request(b,f.path,'HEAD');assert.equal(head.status,200);assert.equal(await head.text(),'');
+              assert.equal((await request(b,f.path,'POST')).status,405);
+              assert.equal((await request(b,'https://untrusted.invalid'+f.path)).status,403);
+              console.log('PASS exact body, headers, HEAD, method and host guard',f.path);
+            }
+            for(const p of ['/robots.txt','/index.html','/products.html','/products/','/products/goldenrod.html','/admin/','/api/admin/test','/js/nonexistent-test.js','https://untrusted.invalid/']){
+              const x=await request(a,p),y=await request(b,p);
+              assert.equal(y.status,x.status,p);assert.equal(y.headers.get('location'),x.headers.get('location'),p);
+              assert.equal(await y.text(),await x.text(),p);
+              console.log('PASS unchanged response',p);
+            }
+            assert.match(candidate,/freeThreshold: 1500/);
+            const legal=await readFile('candidate/public-files/tokushoho.html','utf8');
+            assert.match(legal,/1,500円/);
+            console.log('PASS legal threshold and runtime threshold text agree; no real payment attempted');
+          }finally{await Promise.all([a.dispose(),b.dispose()])}
+          JS
+          node test.mjs
+      - name: Verify live version still matches before future activation
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import os,urllib.request,json
+          url='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments/deployments'
+          with urllib.request.urlopen(urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']}),timeout=25) as r: j=json.load(r)
+          assert j['success']
+          v=j['result']['deployments'][0]['versions']
+          assert len(v)==1 and v[0]['percentage']==100 and v[0]['version_id']=='c5e91538-ff1d-4ce4-ac2b-acfad28cd68f'
+          print('PASS live version still unchanged; no deployment or routing writes')
+          PY
