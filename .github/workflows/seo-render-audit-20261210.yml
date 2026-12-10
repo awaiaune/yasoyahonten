@@ -1,0 +1,85 @@
+name: Read-only mobile SEO rendering audit
+on:
+  push:
+    branches: [audit/indexing-20261208]
+    paths: ['.github/workflows/seo-render-audit-20261210.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Inspect public pages on mobile, with and without JavaScript
+        run: |
+          mkdir -p report
+          cat > inspect.cjs <<'JS'
+          const {chromium, devices}=require('playwright');
+          const fs=require('node:fs');
+          const base='https://yasoyahonten.awaiaune.com';
+          const paths=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html'];
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            const results=[];
+            try {
+              for(const mode of ['mobile','mobile-no-js','googlebot-ua']) {
+                const options={...devices['Pixel 7'],javaScriptEnabled:mode!=='mobile-no-js'};
+                if(mode==='googlebot-ua') options.userAgent='Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+                const context=await browser.newContext(options);
+                for(const path of paths) {
+                  const page=await context.newPage();
+                  const errors=[],failed=[],httpErrors=[];
+                  page.on('pageerror',e=>errors.push(String(e)));
+                  page.on('requestfailed',r=>failed.push({url:r.url(),type:r.resourceType(),error:r.failure()?.errorText}));
+                  page.on('response',r=>{if(r.status()>=400)httpErrors.push({url:r.url(),status:r.status(),type:r.request().resourceType()})});
+                  const row={mode,path};
+                  try{
+                    const response=await page.goto(base+path,{waitUntil:'domcontentloaded',timeout:20000});
+                    await page.waitForLoadState('load',{timeout:12000}).catch(()=>{});
+                    await page.waitForTimeout(1000);
+                    Object.assign(row,{status:response?.status(),url:page.url(),robotsHeader:await response?.headerValue('x-robots-tag'),mitigation:await response?.headerValue('cf-mitigated')});
+                    Object.assign(row,await page.evaluate(()=>{
+                      const main=document.querySelector('main')||document.body;
+                      const visible=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)>0&&r.width>0&&r.height>0};
+                      const canonical=[...document.querySelectorAll('link[rel="canonical"]')].map(e=>e.href);
+                      const robots=[...document.querySelectorAll('meta[name="robots"],meta[name="googlebot"]')].map(e=>e.content);
+                      const dialogs=[...document.querySelectorAll('dialog,[role="dialog"],[aria-modal="true"]')].filter(visible).map(e=>({text:e.innerText.slice(0,300),rect:{w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}}));
+                      return {title:document.title,description:document.querySelector('meta[name="description"]')?.content,canonical,robots,h1:[...document.querySelectorAll('h1')].map(e=>({text:e.innerText,visible:visible(e)})),mainText:main.innerText.slice(0,12000),mainTextChars:main.innerText.length,bodyTextChars:document.body.innerText.length,links:[...new Set([...main.querySelectorAll('a[href]')].map(e=>e.href))].slice(0,100),dialogs,images:[...document.images].map(e=>({src:e.currentSrc||e.src,alt:e.alt,complete:e.complete,width:e.naturalWidth,lazy:e.loading})),jsonLd:[...document.querySelectorAll('script[type="application/ld+json"]')].map(e=>{try{return JSON.parse(e.textContent)}catch{return {invalid:true}}}),viewport:{width:innerWidth,scrollWidth:document.documentElement.scrollWidth}};
+                    }));
+                    await page.screenshot({path:'report/'+mode+'-'+(path==='/'?'home':path.replace(/[^a-z0-9]/gi,'_'))+'.png',fullPage:true,timeout:10000}).catch(e=>errors.push(String(e)));
+                  }catch(e){row.error=String(e)}
+                  Object.assign(row,{errors,failed,httpErrors});
+                  results.push(row);
+                  console.log(JSON.stringify({...row,mainText:row.mainText?.slice(0,350),jsonLd:undefined}));
+                  await page.close();
+                }
+                await context.close();
+              }
+            }finally{await browser.close();fs.writeFileSync('report/render-audit.json',JSON.stringify(results,null,2))}
+            const findings=[];
+            for(const r of results) {
+              if(r.error||r.status!==200||r.canonical?.length!==1||r.canonical[0]!==base+r.path||r.mitigation||/noindex/i.test(JSON.stringify([r.robotsHeader,r.robots]))) findings.push({mode:r.mode,path:r.path,problem:'indexability or load failure'});
+              if(!r.h1?.some(h=>h.visible)||!r.mainTextChars) findings.push({mode:r.mode,path:r.path,problem:'missing visible main text or h1'});
+              if(r.dialogs?.length) findings.push({mode:r.mode,path:r.path,problem:'visible dialog: inspect screenshot'});
+              if(r.errors?.length||r.httpErrors?.length||r.failed?.length) findings.push({mode:r.mode,path:r.path,problem:'resource or script errors: inspect logs'});
+            }
+            fs.writeFileSync('report/findings.json',JSON.stringify(findings,null,2));
+            console.log('FINDINGS',JSON.stringify(findings));
+            console.log('Googlebot user-agent simulation only; does not verify Google IP or actual indexing. No production writes.');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node inspect.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-mobile-render-audit
+          path: report/
+          retention-days: 14
