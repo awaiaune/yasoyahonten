@@ -1,0 +1,41 @@
+{
+  "active_version": "5e9794da-3fae-4ba7-b5b1-4f5413c96135",
+  "module_sha256": "c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100",
+  "files": [
+    {
+      "path": "/css/managed-product.css",
+      "sha256": "815740ce09ea2d3a5ac40b1df5dde091d91a48c1f7f27d713f3adf834e034c86",
+      "size": 3028,
+      "same_as_isolated_worker": true,
+      "headers": {
+        "content-type": "text/css; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    },
+    {
+      "path": "/css/shop-gallery-v45.css",
+      "sha256": "434bc78f9f5792b2e207341e33fa7f23858c2703466b9464e9d12ef90f7d7117",
+      "size": 568,
+      "same_as_isolated_worker": true,
+      "headers": {
+        "content-type": "text/css; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    },
+    {
+      "path": "/tokushoho.html",
+      "sha256": "a7b8174f8d0952b1b40155203c88445ef86e2e5610698553edc580d3766c5fbf",
+      "size": 8755,
+      "same_as_isolated_worker": true,
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  ],
+  "route_cutover_verified": false,
+  "note": "Live bytes verified; route assignments require dashboard confirmation. No production writes."
+}
