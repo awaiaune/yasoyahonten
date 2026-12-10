@@ -1,4 +1,5 @@
 name: Read-only production SEO audit after repair
+# 2026-12-10: recheck after confirmed post-deploy Google crawl stayed unindexed.
 on:
   push:
     branches: [audit/indexing-20261208]
