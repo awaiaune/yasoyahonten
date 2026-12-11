@@ -1,0 +1,69 @@
+name: Audit remaining YASOYA Workers before retirement
+on:
+  push:
+    branches: [audit/indexing-20261208]
+    paths: ['.github/workflows/worker-retirement-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check live bindings and dependencies without modifying anything
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re
+          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers'
+          auth={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']}
+          keep=['yasoya-honten-payments','yasoya-honten-admin']
+          retire=['yasoya-v53-staging','yasoya-payments-validation']
+          removed=['yasoya-product-css-20261112','yasoya-shipping-legal-20261113']
+          def api(p):
+           with urllib.request.urlopen(urllib.request.Request(root+p,headers=auth),timeout=20) as r:j=json.load(r)
+           assert j['success'];return j['result']
+          def get_worker(n):
+           b='/scripts/'+n
+           d=api(b+'/deployments')['deployments'][0]['versions']
+           assert len(d)==1 and d[0]['percentage']==100
+           v=api(b+'/versions/'+d[0]['version_id'])
+           bindings=v['resources']['bindings']
+           if isinstance(bindings,dict):bindings=bindings.get('bindings',bindings.get('items',[]))
+           s=api(b+'/settings')
+           return {'version':d[0]['version_id'],'bindings':bindings,'settings':s}
+          workers={n:get_worker(n) for n in keep+retire}
+          suspects={n:[] for n in keep}
+          shared=[]
+          def refs(b):
+           # Do not print binding values, tokens, account IDs or resource IDs.
+           return json.dumps(b,ensure_ascii=False).lower()
+          markers=retire+removed+['staging.awaiaune.com','validation.awaiaune.com']
+          for n in keep:
+           for b in workers[n]['bindings']:
+            hits=[m for m in markers if m in refs(b)]
+            if hits:suspects[n].append({'binding':b.get('name'),'type':b.get('type'),'references':hits})
+           for k in ['tail_consumers','assets']:
+            hits=[m for m in markers if m in refs(workers[n]['settings'].get(k))]
+            if hits:suspects[n].append({'setting':k,'references':hits})
+          for n in keep:
+           for t in retire:
+            for a in workers[n]['bindings']:
+             for b in workers[t]['bindings']:
+              for k in ['id','namespace_id','database_id','bucket_name','queue_name','dataset','service','script_name']:
+               if a.get(k) and a.get(k)==b.get(k) and a.get('type')==b.get('type'):
+                shared.append({'production':n,'test':t,'type':a.get('type'),'production_binding':a.get('name'),'test_binding':b.get('name'),'field':k})
+          deleted={}
+          for n in removed:
+           try:api('/scripts/'+n+'/settings');deleted[n]='still exists'
+           except urllib.error.HTTPError as e:deleted[n]='not found' if e.code==404 else 'HTTP '+str(e.code)
+          domains=api('/domains')
+          domain_summary=[{k:d.get(k) for k in ['hostname','service','environment']} for d in domains if d.get('service') in keep+retire+removed]
+          result={'workers':{n:{'version':w['version'],'binding_count':len(w['bindings'])} for n,w in workers.items()},'production_references':suspects,'shared_resources_do_not_delete':shared,'removed_worker_status':deleted,'domains':domain_summary}
+          print('AUDIT',json.dumps(result,ensure_ascii=False),flush=True)
+          assert not any(suspects.values()),'Production binding/setting references a retirement candidate'
+          print('PASS no direct references in inspected production bindings/settings; external clients, cron, queues and zone routes still need review. No deletion or production writes.')
+          PY
