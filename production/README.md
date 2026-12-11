@@ -1,19 +1,27 @@
-# Production storefront source — 2026-12-11 JST
+# 八草屋本店 — 本番管理と整理方針
 
-The `storefront-worker.js` file in this directory is the exact JavaScript module currently deployed to the Cloudflare Worker `yasoya-honten-payments`, serving `https://yasoyahonten.awaiaune.com/`, as verified in the read-only preflight.
+## 現在の稼働コード（2026-12-11 JST）
 
-- Active version: `c5e91538-ff1d-4ce4-ac2b-acfad28cd68f`
-- Module SHA-256: `528646ad73e59c08ba7cd273aedee57b7f909dda402befeac2f69b7fd7ecacbd`
-- Module size: 395333 bytes.
-- Preflight: https://github.com/awaiaune/yasoyahonten/actions/runs/48644967639
-- Branch archive (40 verified refs; expires 2027-03-10 UTC): https://github.com/awaiaune/yasoyahonten/actions/runs/48643787147/artifacts/16454856090
+- 本番: `yasoya-honten-payments` / https://yasoyahonten.awaiaune.com/
+- 本番バージョン: `5e9794da-3fae-4ba7-b5b1-4f5413c96135`
+- `production/storefront-worker.js` SHA-256: `c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100`
+- 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。現行版の記録は `maintenance/ui-release-record-20261123/deployed/admin-worker.js`。
+- 本番コードと43バインディングの検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48660319045
+- CSS2ファイルと特商法の統合、旧3ルート解除後の再検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48706250906
+- 修正用2 Workerの削除をAPIで確認: https://github.com/awaiaune/yasoyahonten/actions/runs/48706943275
 
-The source was reconstructed entirely from already-public repository files, checked by SHA-256 against the active module, and committed without deploying.
+## 今後の運用ルール（整理の目標）
 
-## Safety gates before merging or switching production
+1. 原則 main のみ。必要時だけ短期作業ブランチを利用し、完了後に統合・削除する。
+2. 本番と管理の2 Workerを維持し、個別CSS・HTML修正のための別Workerを新設しない。
+3. デプロイ方法は一つ。設定・秘密情報・D1・R2・KV・DO・ASSETS・管理画面のAccess・決済を保全する。
+4. 定常的に使う検証は一つの保守ワークフローに集約する。一回限りの診断やデプロイ定義、旧コードコピーは履歴に退避し、現行ツリーに残さない。永続的に必要なコード・素材・設定の参照は残す。
+5. 変更前の差分、実稼働版、公開後の動作を確認し、変更時だけ復旧先を記録する。整理だけを理由にECやデータを作り直さない。
 
-This is a verified runtime module, not yet a complete reproducible build. The existing ASSETS binding, admin Worker, D1, runtime settings, secrets, domain routes, and other bindings must remain intact. Do not deploy the legacy `worker/wrangler.jsonc` or replace the running Worker with the old static root. Do not treat the root HTML files as the live storefront.
+## main一本化の前提条件（未完了）
 
-The Cloudflare token could read Worker domains and subdomain status, but returned 403 for Pages projects and zone Worker routes. Verify the actual Git integration/build triggers, asset sources, staging and validation usage, and admin dependencies before changing the default branch or removing branches. The existing workers.dev endpoint is enabled; version previews are disabled. No Cloudflare configuration has been changed.
+現行のWorker JSは取得済みだが、完全な再現可能ビルドではない。静的ASSETSの正確な由来と管理Worker、既存バインディングを保全する。旧ルートHTMLや `worker/wrangler.jsonc` をそのまま公開しない。Cloudflare Buildsはユーザー確認時に無効、指定本番ブランチは `production/v53-port-20261031`。mainへ切り替える前に旧フック・トリガー・参照先を整理する。workers.dev旧APIは利用状況確認前に停止しない。
 
-Goal: one persistent main branch, short-lived change branches only when needed, one controlled deployment path, and no change to the customer-facing site or commerce functionality during consolidation. Archive history durably before deleting branches; the Actions artifact is time-limited. Do not merge this change until the deployment triggers and complete production preservation plan are reviewed.
+全40ブランチの検証済みGit bundle: https://github.com/awaiaune/yasoyahonten/actions/runs/48643787147/artifacts/16454856090 （期限2027-03-10 UTC）。期限切れしない履歴保存と、以降の作業コミットの保存も行った後に不要ブランチを削除する。バックアップ確認なしの履歴書き換え・ブランチ削除は禁止。
+
+統合候補PR: https://github.com/awaiaune/yasoyahonten/pull/13 （未マージ）。一時ワークフローを含むPRをそのままmainへ入れて完了扱いにしない。
