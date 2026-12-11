@@ -1,323 +1,54 @@
-name: Improve homepage font discovery with visual and production safeguards
+name: Verify production storefront (read only)
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/route-cutover-check.yml']
+  workflow_dispatch:
 permissions:
-  contents: write
-concurrency:
-  group: yasoya-production-maintenance
-  cancel-in-progress: false
+  contents: read
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Prepare font discovery improvement without adding files or changing typefaces
-        run: |
-          mkdir -p candidate report
-          python3 - <<'PY'
-          import hashlib,json,pathlib,urllib.request,re,html
-          origin='https://yasoyahonten.awaiaune.com'
-          out=pathlib.Path('candidate')
-          sha=lambda b:hashlib.sha256(b).hexdigest()
-          def get(url):
-           req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Cache-Control':'no-cache'})
-           with urllib.request.urlopen(req,timeout=25) as r:
-            assert r.status==200
-            return r.read()
-          rec=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
-          src=pathlib.Path('production/storefront-worker.js').read_text()
-          assert sha(src.encode())==rec['module_sha256']=='662317aa2a8b6bcad77ef54178ffe6081fbac18708a4877e13f4cbcc91a4426e'
-          old=next(f for f in rec['files'] if f['path']=='/css/home-bundle.css')
-          css=get(origin+old['path']).decode()
-          assert sha(css.encode())==old['sha256']
-          m=re.match(r"@import url\('(https://fonts\.googleapis\.com/[^']+)'\);\n",css)
-          assert m and 'display=swap' in m[1] and len(re.findall(r'@import\b',css))==1
-          url=m[1];newcss=css[m.end():]
-          remote=get(url).decode()
-          assert '@font-face' in remote and 'font-display: swap' in remote
-          print('PASS Google Fonts stylesheet reachable; identical font families, weights and swap behavior retained')
-          marker='const YASOYA_CONSOLIDATED_PUBLIC_FILES = {'
-          p=src.index(marker)+len(marker)
-          assert src[p:].startswith('"/css/home-bundle.css":')
-          p+=len('"/css/home-bundle.css":')
-          val,n=json.JSONDecoder().raw_decode(src[p:])
-          assert val['body']==css and val['headers']==old['headers']
-          val['body']=newcss
-          candidate=src[:p]+json.dumps(val,ensure_ascii=True,separators=(',',':'))+src[p+n:]
-          a=re.search(r'const newStyles = ("(?:\\.|[^"\\])*");',candidate)
-          assert a
-          oldblock=json.loads(a[1])
-          assert oldblock=='<link rel="stylesheet" href="/css/home-bundle.css"></link>'
-          hints='<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="'+html.escape(url,quote=True)+'">'
-          newblock=hints+oldblock
-          candidate=candidate[:a.start(1)]+json.dumps(newblock)+candidate[a.end(1):]
-          # Verify exact reversal of both source edits.
-          reverse=candidate.replace(json.dumps(newblock),a[1],1)
-          v2,n2=json.JSONDecoder().raw_decode(reverse[p:])
-          assert v2['body']==newcss
-          assert reverse[:p]+src[p:p+n]+reverse[p+n2:]==src
-          raw=get(origin+'/').decode()
-          assert raw.count(oldblock)==1 and 'fonts.googleapis.com' not in raw
-          changed=raw.replace(oldblock,newblock,1)
-          (out/'candidate-storefront-worker.js').write_text(candidate)
-          (out/'home-before.html').write_text(raw)
-          (out/'home-after.html').write_text(changed)
-          (out/'home-bundle.css').write_text(newcss)
-          rec.update(baseline_sha256=rec['module_sha256'],candidate_sha256=sha(candidate.encode()),bundle={**old,'sha256':sha(newcss.encode()),'size':len(newcss.encode())},old_block=oldblock,new_link=newblock,font_url=url)
-          (out/'result.json').write_text(json.dumps(rec,ensure_ascii=False))
-          print('PASS only font import and HTML discovery tags changed; no new asset or Worker')
-          PY
-          node --input-type=module --check < candidate/candidate-storefront-worker.js
-      - name: Verify real browser font loading, layout and fallback
-        run: |
-          npm install --no-save playwright
-          npx playwright install chromium --with-deps
-          cat > test.mjs <<'JS'
-          import {chromium} from 'playwright';
-          import {readFile} from 'node:fs/promises';
-          import assert from 'node:assert/strict';
-          const origin='https://yasoyahonten.awaiaune.com';
-          const oldHtml=await readFile('candidate/home-before.html','utf8');
-          const newHtml=await readFile('candidate/home-after.html','utf8');
-          const css=await readFile('candidate/home-bundle.css','utf8');
-          const rec=JSON.parse(await readFile('candidate/result.json','utf8'));
-          const browser=await chromium.launch({headless:true});
-          async function run(viewport,changed,blocked=false){
-            const page=await browser.newPage({viewport,reducedMotion:'reduce'});
-            let requested=0;
-            page.on('request',r=>{if(r.url()===rec.font_url)requested++});
-            await page.route('**/*',async route=>{
-              const r=route.request(),url=r.url();
-              if(!['GET','HEAD'].includes(r.method()))return route.abort();
-              if(blocked&&/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url))return route.abort();
-              if(url===origin+'/'&&r.isNavigationRequest())return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:changed?newHtml:oldHtml});
-              if(changed&&url===origin+rec.bundle.path)return route.fulfill({status:200,contentType:'text/css; charset=utf-8',body:css});
-              return route.continue();
-            });
-            await page.goto(origin+'/',{waitUntil:'load',timeout:60000});
-            await page.evaluate(()=>document.fonts.ready);
-            await page.waitForTimeout(500);
-            const state=await page.evaluate(()=>{
-              const sels=['.editorial-header','.hero','.hero-left h1','.hero-bottom','.v20-link-inner p','.v19-track','#cartTrigger'];
-              return {rules:Array.from(document.styleSheets).filter(s=>s.href&&new URL(s.href).origin===location.origin).flatMap(s=>Array.from(s.cssRules).filter(r=>r.type!==3).map(r=>r.cssText)),fonts:Array.from(document.fonts).filter(f=>f.status==='loaded').map(f=>[f.family,f.weight,f.style,f.unicodeRange].join('|')).sort(),geometry:sels.map(sel=>{
-                const e=document.querySelector(sel),s=getComputedStyle(e),r=e.getBoundingClientRect();
-                return [sel,s.fontFamily,s.fontSize,s.fontWeight,s.color,s.display,...[r.width,r.height,r.x,r.y].map(x=>Math.round(x*10)/10)];
-              }),text:document.querySelector('.v20-link-inner p').textContent,visible:getComputedStyle(document.querySelector('.hero-left h1')).visibility==='visible'};
-            });
-            assert(state.visible&&state.text.includes('八草屋本店の自然乾燥ハーブティー。'));
-            await page.locator('#cartTrigger').click();
-            await page.waitForFunction(()=>document.querySelector('#cartDrawer')?.getAttribute('aria-hidden')==='false');
-            await page.locator('#cartClose').click();
-            await page.waitForFunction(()=>document.querySelector('#cartDrawer')?.getAttribute('aria-hidden')==='true');
-            await page.close();
-            assert(requested>=1,'Original font CSS URL not requested');
-            return state;
-          }
-          try{
-            for(const viewport of [{width:390,height:844},{width:1440,height:900}]){
-              const a=await run(viewport,false),b=await run(viewport,true);
-              assert.deepEqual(b.rules,a.rules,'Non-font CSS rules unchanged');
-              assert.deepEqual(b.fonts,a.fonts,'Loaded font faces unchanged');
-              assert(a.fonts.length>0,'No fonts loaded; cannot validate visual equivalence');
-              assert.deepEqual(b.geometry,a.geometry,'Font layout geometry unchanged');
-              console.log('PASS browser',viewport.width,viewport.height,'loaded font faces',b.fonts.length,'same styles and geometry, cart works');
-            }
-            const fallback=await run({width:390,height:844},true,true);
-            assert.equal(fallback.fonts.length,0);
-            console.log('PASS homepage text and cart work even with Google Fonts blocked');
-          }finally{await browser.close()}
-          JS
-          node test.mjs
-      - name: Verify tested commit, stage, activate and verify with automatic guarded rollback
+      - name: Check exact live files and storefront without making changes
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          mkdir -p report
           python3 - <<'PY'
-          import os,json,pathlib,hashlib,email.parser,email.policy,urllib.request,urllib.error,uuid,time
+          import hashlib,json,os,pathlib,urllib.request
           from html.parser import HTMLParser
           origin='https://yasoyahonten.awaiaune.com'
-          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments'
-          auth={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']}
-          baseline='f583f242-55bc-4fc8-ad97-2f55d605217c'
-          basehash='662317aa2a8b6bcad77ef54178ffe6081fbac18708a4877e13f4cbcc91a4426e'
-          newhash=json.loads(pathlib.Path('candidate/result.json').read_text())['candidate_sha256']
-          out=pathlib.Path('report');receipt={'baseline':baseline,'state':'preflight','checks':[]}
-          def save():
-           (out/'release.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2))
-          def sha(b):return hashlib.sha256(b).hexdigest()
-          def fingerprint(v):return sha(json.dumps(v,sort_keys=True,separators=(',',':')).encode())
-          def api(path,data=None,ctype='application/json',raw=False):
-           body=json.dumps(data).encode() if isinstance(data,dict) else data
-           req=urllib.request.Request(root+path,headers={**auth,'Content-Type':ctype},data=body,method='POST' if data is not None else 'GET')
-           try:
-            with urllib.request.urlopen(req,timeout=60) as r:
-             if raw:return r.headers['content-type'],r.read()
-             j=json.load(r)
-           except urllib.error.HTTPError as e:raise RuntimeError('Cloudflare HTTP '+str(e.code)+' at '+path) from None
-           assert j['success'];return j['result']
-          def active():
-           v=api('/deployments')['deployments'][0]['versions']
-           assert len(v)==1 and v[0]['percentage']==100
-           return v[0]['version_id']
-          def bindings(v):
-           b=v['resources']['bindings'];return b.get('bindings',b.get('items',[])) if isinstance(b,dict) else b
-          def bfp(v):return fingerprint(sorted(bindings(v),key=lambda x:x['name']))
-          def settings(v):return {k:v.get(k) for k in ['logpush','tail_consumers','observability','tags','usage_model','placement','limits','compatibility_date','compatibility_flags','assets']}
-          def runtime(v):
-           return {k:{f:v['resources'].get(k,{}).get(f) for f in ['handlers','named_handlers','compatibility_date','compatibility_flags','exports','migration_tag']} for k in ['script','script_runtime']}
-          def activate(v):
-           try:api('/deployments',{'strategy':'percentage','versions':[{'version_id':v,'percentage':100}]})
-           except Exception:
-            if active()!=v:raise
-           assert active()==v
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-           def redirect_request(self,*a,**kw):return None
-          opener=urllib.request.build_opener(NoRedirect)
-          def public(path,method='GET'):
-           req=urllib.request.Request(origin+path,method=method,headers={'User-Agent':'Mozilla/5.0 YasoyaConsolidationSmoke','Cache-Control':'no-cache'})
-           try:r=opener.open(req,timeout=25)
-           except urllib.error.HTTPError as e:r=e
-           with r:return {'status':r.status,'headers':{k.lower():v for k,v in r.headers.items()},'body':r.read()}
-          class HTML(HTMLParser):
-           def __init__(self):super().__init__();self.text=[];self.canonical=[];self.noindex=False;self.skip=0
-           def handle_starttag(self,t,attrs):
-            a=dict(attrs)
-            if t in ['script','style','template']:self.skip+=1
+          rec=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
+          def get(url,method='GET',agent='Mozilla/5.0 YasoyaRouteCheck',expected_url=None):
+           req=urllib.request.Request(url,method=method,headers={'Cache-Control':'no-cache','User-Agent':agent})
+           with urllib.request.urlopen(req,timeout=20) as r:
+            assert r.status==200 and r.url==(expected_url or url),(url,r.status,r.url)
+            return r.read(),{k.lower():v for k,v in r.headers.items()}
+          for f in rec['files']:
+           for method in ['GET','HEAD']:
+            b,h=get(origin+f['path'],method)
+            assert (hashlib.sha256(b).hexdigest()==f['sha256'] if method=='GET' else b==b''),f['path']
+            assert all(h.get(k)==v for k,v in f['headers'].items()),f['path']
+           print('PASS exact live file',f['path'],flush=True)
+          class Parser(HTMLParser):
+           def __init__(self):super().__init__();self.canonical=[];self.noindex=False
+           def handle_starttag(self,t,a):
+            a=dict(a)
             if t=='link' and a.get('rel')=='canonical':self.canonical.append(a.get('href'))
             if t=='meta' and a.get('name','').lower() in ['robots','googlebot'] and 'noindex' in a.get('content','').lower():self.noindex=True
-           def handle_endtag(self,t):
-            if t in ['script','style','template']:self.skip=max(0,self.skip-1)
-           def handle_data(self,s):
-            if not self.skip and s.strip():self.text.append(s.strip())
-          def html(r):
-           x=HTML();x.feed(r['body'].decode('utf-8'));return x
-          target=json.loads(pathlib.Path('candidate/result.json').read_text())
-          files={x['path']:x for x in target['files']}
-          assert set(files)=={'/css/managed-product.css','/css/shop-gallery-v45.css','/tokushoho.html','/css/home-bundle.css'}
-          assert target['baseline_sha256']==basehash and target['candidate_sha256']==newhash
-          candidate=pathlib.Path('candidate/candidate-storefront-worker.js').read_bytes()
-          assert sha(candidate)==newhash
-          archived=pathlib.Path('production/storefront-worker.js').read_bytes()
-          assert sha(archived)==basehash
-          assert active()==baseline,'Production version changed'
-          old=api('/versions/'+baseline);config=api('/settings')
-          assert len(bindings(old))==43
-          listing=api('/versions?per_page=1')
-          items=listing.get('items',listing.get('versions',[])) if isinstance(listing,dict) else listing
-          assert items[0]['id']==baseline,'Unexpected staged version; stop rather than overwrite'
-          ctype,raw=api('/content/v2',raw=True)
-          msg=email.parser.BytesParser(policy=email.policy.default).parsebytes(('Content-Type: '+ctype+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+raw)
-          assert msg.is_multipart()
-          parts=[]
-          for p in msg.iter_parts():
-           n=p.get_param('name',header='content-disposition');d=p.get_payload(decode=True)
-           assert n and d is not None
-           parts.append((n,d,p.get_content_type(),p.get_filename() or n))
-          matches=[p for p in parts if p[0]=='storefront-worker.js']
-          assert len(matches)==1 and sha(matches[0][1])==basehash
-          # The previous backup and version remain available. Do not publish settings or secrets.
-          receipt['bindings_count']=len(bindings(old));receipt['baseline_module_sha256']=basehash;save()
-          activepaths=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
-          protected=['/checkout.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/editorial-v41-home.css','/robots.txt','/sitemap.xml','/api/catalog','/contact.html','/privacy-policy.html','/index.html','/products.html','/products/goldenrod.html']
-          paths=activepaths+protected+list(files)
-          before={p:public(p) for p in paths}
-          old_block=target['old_block'];new_link=target['new_link'];bundle=target['bundle']
-          home=before['/']['body'].decode();assert home.count(old_block)==1
-          expected_home=home.replace(old_block,new_link,1).encode()
-
-          for p in activepaths:
-           r=before[p];h=html(r);assert r['status']==200 and h.canonical==[origin+p] and not h.noindex and 'noindex' not in r['headers'].get('x-robots-tag','').lower(),p
-          for p,f in files.items():
-           r=before[p];assert r['status']==200 and sha(r['body'])==f['sha256'],p
-           for k,v in f['headers'].items():assert r['headers'].get(k)==v,(p,k)
-          assert active()==baseline and bfp(api('/versions/'+baseline))==bfp(old) and settings(api('/settings'))==settings(config)
-          meta={'main_module':'storefront-worker.js','keep_assets':True,'bindings':[{'name':b['name'],'type':'inherit'} for b in bindings(old)],'compatibility_date':config['compatibility_date'],'compatibility_flags':config.get('compatibility_flags',[]),'annotations':{'workers/message':'Homepage fonts: early connection and direct discovery; existing fonts and commerce preserved'}}
-          boundary='----yasoya-consolidate-'+uuid.uuid4().hex;body=bytearray()
-          def append(n,d,t,filename=None):
-           head='Content-Disposition: form-data; name="'+n+'"'+('; filename="'+filename+'"' if filename else '')
-           body.extend(('--'+boundary+'\r\n'+head+'\r\nContent-Type: '+t+'\r\n\r\n').encode());body.extend(d);body.extend(b'\r\n')
-          append('metadata',json.dumps(meta).encode(),'application/json')
-          for n,d,t,f in parts:append(n,candidate if n=='storefront-worker.js' else d,t,f)
-          body.extend(('--'+boundary+'--\r\n').encode())
-          vid=api('/versions?bindings_inherit=strict',bytes(body),'multipart/form-data; boundary='+boundary)['id']
-          receipt.update(candidate=vid,state='staged');save()
-          new=api('/versions/'+vid)
-          assert bfp(new)==bfp(old),'Binding drift'
-          assert runtime(new)==runtime(old),'Runtime drift'
-          assert settings(api('/settings'))==settings(config) and active()==baseline
-          receipt.update(state='verified-inactive',candidate_module_sha256=newhash);save()
-          try:
-           receipt['state']='activating';save();activate(vid)
-           for i in range(10):
-            probe=public('/')
-            if probe['body']==expected_home:break
-            assert probe['body']==before['/']['body'],'Unexpected homepage response'
-            time.sleep(5)
-           assert probe['body']==expected_home,'Homepage CSS change not propagated'
-           after={p:public(p) for p in paths}
-           assert after['/']['body']==expected_home
-           for method in ['GET','HEAD']:
-            q=public(bundle['path'],method);assert q['status']==200
-            assert all(q['headers'].get(k)==v for k,v in bundle['headers'].items())
-            assert (sha(q['body'])==bundle['sha256'] if method=='GET' else q['body']==b'')
-
-           for p in paths:
-            x,y=before[p],after[p]
-            assert x['status']==y['status'] and x['headers'].get('location')==y['headers'].get('location'),p
-            for k in ['content-type','content-security-policy','x-robots-tag']:
-             assert x['headers'].get(k)==y['headers'].get(k),(p,k)
-            if p==bundle['path']:
-             assert sha(y['body'])==bundle['sha256']
-            elif p in files or 'text/html' not in x['headers'].get('content-type','') or p=='/checkout.html':
-             assert x['body']==y['body'],'body changed '+p
-            elif x['status']==200:
-             assert html(x).text==html(y).text,'visible text changed '+p
-            if p in activepaths:
-             h=html(y);assert h.canonical==[origin+p] and not h.noindex and not y['headers'].get('cf-mitigated'),p
-           assert active()==vid and bfp(api('/versions/'+vid))==bfp(old) and settings(api('/settings'))==settings(config)
-           receipt.update(state='production-verified',checks=['same font stylesheet linked directly with early connections','browser CSS rules, loaded fonts, geometry, blocked-font fallback and cart checked','other pages, checkout, catalog, canonical and robots preserved','43 bindings and assets retained'],routes_changed=False,route_cutover_verified=True)
-           save();print('PRODUCTION VERIFIED',json.dumps(receipt,ensure_ascii=False))
-          except Exception as e:
-           receipt['failure_type']=type(e).__name__;receipt['failure']=str(e);save()
-           if active()==vid:
-            activate(baseline);receipt['state']='rolled-back';save()
-           raise
+          for p in ['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']:
+           for ua in ['Mozilla/5.0 YasoyaRouteCheck','Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)']:
+            b,h=get(origin+p,agent=ua);x=Parser();x.feed(b.decode())
+            assert x.canonical==[origin+p] and not x.noindex and 'noindex' not in h.get('x-robots-tag','').lower() and not h.get('cf-mitigated'),p
+           print('PASS storefront browser and Googlebot UA',p,flush=True)
+          b,h=get(origin+'/checkout.html',expected_url=origin+'/checkout');assert b
+          x=Parser();x.feed(b.decode());assert x.noindex or 'noindex' in h.get('x-robots-tag','').lower(),'checkout should remain noindex'
+          print('PASS expected checkout redirect to /checkout and noindex',flush=True)
+          for p in ['/api/catalog','/robots.txt','/sitemap.xml']:
+           b,h=get(origin+p);assert b;print('PASS public resource',p,flush=True)
+          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments/deployments'
+          req=urllib.request.Request(root,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']})
+          with urllib.request.urlopen(req,timeout=25) as r:v=json.load(r)['result']['deployments'][0]['versions']
+          assert len(v)==1 and v[0]['percentage']==100 and v[0]['version_id']==rec['active_version']
+          print('PASS active version matches recorded production. Googlebot UA simulation only; no payment or production writes.')
           PY
-      - name: Record verified source and current receipt on main
-        run: |
-          python3 - <<'PY'
-          import json,pathlib,hashlib
-          r=json.loads(pathlib.Path('report/release.json').read_text())
-          assert r['state']=='production-verified'
-          p=pathlib.Path('production/consolidation-release.json')
-          old=json.loads(p.read_text())
-          rec=json.loads(pathlib.Path('candidate/result.json').read_text())
-          candidate=pathlib.Path('candidate/candidate-storefront-worker.js').read_bytes()
-          assert hashlib.sha256(candidate).hexdigest()==r['candidate_module_sha256']
-          pathlib.Path('production/storefront-worker.js').write_bytes(candidate)
-          old.update(active_version=r['candidate'],module_sha256=r['candidate_module_sha256'],route_cutover_verified=True,note='Homepage CSS consolidated; Google Fonts direct discovery and preconnect verified.')
-          old['files']=[rec['bundle'] if f['path']==rec['bundle']['path'] else f for f in old['files']]
-          p.write_text(json.dumps(old,ensure_ascii=False,indent=2)+'\n')
-          p=pathlib.Path('production/README.md')
-          s=p.read_text().replace(r['baseline'],r['candidate']).replace(r['baseline_module_sha256'],r['candidate_module_sha256'])
-          p.write_text(s+'\nトップページのGoogle Fontsは既存URLをHTMLから直接読み込み、2ドメインへpreconnectする。display=swapと既存の書体・ウェイトを維持。外部取得の失敗時も代替フォントで表示。\n')
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add production/storefront-worker.js production/consolidation-release.json production/README.md
-          git commit -m "perf: record verified homepage font discovery improvement"
-          git push origin HEAD:main
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: homepage-font-verification
-          path: report/
-          retention-days: 30
