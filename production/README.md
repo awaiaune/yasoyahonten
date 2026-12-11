@@ -3,8 +3,8 @@
 ## 現在の稼働コード（2026-12-11 JST）
 
 - 本番: `yasoya-honten-payments` / https://yasoyahonten.awaiaune.com/
-- 本番バージョン: `cf2fa475-1df3-4270-bafc-987b13e2da4e`
-- `production/storefront-worker.js` SHA-256: `bd873021c12781896e36c23fc53f9dddcfdde98dc54342308ba16ed1ec7f6677`
+- 本番バージョン: `f583f242-55bc-4fc8-ad97-2f55d605217c`
+- `production/storefront-worker.js` SHA-256: `662317aa2a8b6bcad77ef54178ffe6081fbac18708a4877e13f4cbcc91a4426e`
 - 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。同一稼働版の保存済みコードは `production/admin-worker.js`。
 - 本番コードと43バインディングの検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48660319045
 - CSS2ファイルと特商法の統合、旧3ルート解除後の再検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48706250906
@@ -25,3 +25,5 @@
 永続アーカイブタグ `archive/pre-consolidation-20261211`（40/40コミットの親を検証済み、アーカイブコミット `a172e2e263268444c71d6d0274f4b2cb98da3690`）。旧診断・デプロイ・記録はこのタグの履歴に退避。全40ブランチの検証済みGit bundle: https://github.com/awaiaune/yasoyahonten/actions/runs/48643787147/artifacts/16454856090 （期限2027-03-10 UTC）。削除前に現時点の各ブランチ先端がアーカイブまたはmainの祖先であることを再確認する。バックアップ確認なしの履歴書き換え・ブランチ削除は禁止。
 
 統合候補PR: https://github.com/awaiaune/yasoyahonten/pull/13 （未マージ）。過去の個別ワークフローは除去し、手動の読み取り専用検証だけを残す。mainへの統合はコード記録の更新であり、デプロイを意味しない。
+
+トップページは15個のCSSを順序保持で /css/home-bundle.css に統合。元のCSSは他ページとの互換のためASSETSに維持。今後トップ専用のCSS修正は統合側と共通スタイルの整合性を確認して行う。
