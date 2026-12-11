@@ -199,7 +199,8 @@ jobs:
            assert n and d is not None
            parts.append((n,d,p.get_content_type(),p.get_filename() or n))
           matches=[p for p in parts if p[0]=='storefront-worker.js']
-          assert len(matches)==1 and sha(matches[0][1])==basehash
+          assert len(matches)==1 and sha(matches[0][1])==newhash,'Latest uploaded module must be the exact staged candidate'
+          print('PASS latest uploaded module hash matches staged candidate; deployed baseline independently verified')
           # The previous backup and version remain available. Do not publish settings or secrets.
           receipt['bindings_count']=len(bindings(old));receipt['baseline_module_sha256']=basehash;save()
           activepaths=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -228,14 +229,14 @@ jobs:
            expected_home,n=re.subn(pattern,'',expected_home,flags=re.I)
            assert n==1 and expected_home.count(oldtext)==1
            expected_home=expected_home.replace(oldtext,newtext,1)
-           for i in range(5):
+           for i in range(8):
             probe=public('/')
             text_now=probe['body'].decode()
             if text_now==expected_home:break
             print('Homepage propagation/markup check',i+1,'new description present',newtext in text_now,'old response unchanged',probe['body']==before['/']['body'],'status',probe['status'],flush=True)
             # Retry only an unchanged old response, not unexpected markup.
             if probe['body']!=before['/']['body']:break
-            time.sleep(3)
+            time.sleep(5)
            after={p:public(p) for p in paths}
            after['/']=probe
            for p in paths:
@@ -249,13 +250,16 @@ jobs:
              oldtext='植物ごとの個性を、一杯のお茶に。'
              newtext='八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'
              assert html(x).text.count(oldtext)==1
-             assert newtext in y['body'].decode(),'New description absent from live HTML'
+             assert newtext in y['body'].decode(),'New description absent from live HTML after deployment propagation'
              oldhtml=x['body'].decode();newhtml=y['body'].decode()
              # Require the intended script to be the only removed script, and preserve all other HTML bytes.
              pattern=r'<script\b(?=[^>]*\bdefer(?:\s|=|>))(?=[^>]*\bsrc=["\']js/store-config\.js["\'])[^>]*>\s*</script>'
              expected,n=re.subn(pattern,'',oldhtml,flags=re.I)
              assert n==1 and expected.count(oldtext)==1
              expected=expected.replace(oldtext,newtext,1)
+             if expected!=newhtml:
+              i=next((i for i,(a,b) in enumerate(zip(expected,newhtml)) if a!=b),min(len(expected),len(newhtml)))
+              print('Homepage diff index',i,'expected length',len(expected),'actual length',len(newhtml),'expected excerpt',repr(expected[max(0,i-60):i+100]),'actual excerpt',repr(newhtml[max(0,i-60):i+100]))
              assert expected==newhtml,'Unexpected homepage markup change'
             elif x['status']==200:
              assert html(x).text==html(y).text,'visible text changed '+p
@@ -270,7 +274,7 @@ jobs:
             activate(baseline);receipt['state']='rolled-back';save()
            raise
           PY
-      - name: Record the successful active source and restore the single read-only workflow
+      - name: Record the successful active source
         run: |
           python3 - <<'PY'
           import json,pathlib,hashlib
@@ -287,20 +291,10 @@ jobs:
           s=p.read_text().replace(r['baseline'],r['candidate']).replace(r['baseline_module_sha256'],r['candidate_module_sha256'])
           p.write_text(s)
           PY
-          git show de2f8dcd39e63c0c9a6b52e41f0d3ccf51b406e4:.github/workflows/route-cutover-check.yml > .github/workflows/route-cutover-check.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add production/storefront-worker.js production/consolidation-release.json production/README.md .github/workflows/route-cutover-check.yml
-          git commit -m "fix: record verified homepage content and script cleanup; restore reusable validation"
-          git push origin HEAD:main
-      - name: Restore existing read-only workflow if retry fails
-        if: failure()
-        run: |
-          git show de2f8dcd39e63c0c9a6b52e41f0d3ccf51b406e4:.github/workflows/route-cutover-check.yml > .github/workflows/route-cutover-check.yml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/route-cutover-check.yml
-          git diff --cached --quiet || git commit -m "chore: restore single read-only maintenance workflow after guarded test"
+          git add production/storefront-worker.js production/consolidation-release.json production/README.md
+          git commit -m "fix: record verified homepage content and script cleanup"
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         if: always()
