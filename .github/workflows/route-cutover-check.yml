@@ -1,0 +1,54 @@
+name: Verify live storefront after route removal
+on:
+  push:
+    branches: [audit/indexing-20261208]
+    paths: ['.github/workflows/route-cutover-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact live files and storefront without making changes
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,urllib.request
+          from html.parser import HTMLParser
+          origin='https://yasoyahonten.awaiaune.com'
+          rec=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
+          def get(url,method='GET',agent='Mozilla/5.0 YasoyaRouteCheck'):
+           req=urllib.request.Request(url,method=method,headers={'Cache-Control':'no-cache','User-Agent':agent})
+           with urllib.request.urlopen(req,timeout=20) as r:
+            assert r.status==200 and r.url==url,(url,r.status,r.url)
+            return r.read(),{k.lower():v for k,v in r.headers.items()}
+          for f in rec['files']:
+           for method in ['GET','HEAD']:
+            b,h=get(origin+f['path'],method)
+            assert (hashlib.sha256(b).hexdigest()==f['sha256'] if method=='GET' else b==b''),f['path']
+            assert all(h.get(k)==v for k,v in f['headers'].items()),f['path']
+           print('PASS exact live file',f['path'],flush=True)
+          class Parser(HTMLParser):
+           def __init__(self):super().__init__();self.canonical=[];self.noindex=False
+           def handle_starttag(self,t,a):
+            a=dict(a)
+            if t=='link' and a.get('rel')=='canonical':self.canonical.append(a.get('href'))
+            if t=='meta' and a.get('name','').lower() in ['robots','googlebot'] and 'noindex' in a.get('content','').lower():self.noindex=True
+          for p in ['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']:
+           for ua in ['Mozilla/5.0 YasoyaRouteCheck','Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)']:
+            b,h=get(origin+p,agent=ua);x=Parser();x.feed(b.decode())
+            assert x.canonical==[origin+p] and not x.noindex and 'noindex' not in h.get('x-robots-tag','').lower() and not h.get('cf-mitigated'),p
+           print('PASS storefront browser and Googlebot UA',p,flush=True)
+          for p in ['/checkout.html','/api/catalog','/robots.txt','/sitemap.xml']:
+           b,h=get(origin+p);assert b;print('PASS public resource',p,flush=True)
+          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments/deployments'
+          req=urllib.request.Request(root,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']})
+          with urllib.request.urlopen(req,timeout=25) as r:v=json.load(r)['result']['deployments'][0]['versions']
+          assert len(v)==1 and v[0]['percentage']==100 and v[0]['version_id']==rec['active_version']
+          print('PASS active version unchanged. Route assignments not visible to this token; Googlebot UA simulation only; no payment or production writes.')
+          PY
