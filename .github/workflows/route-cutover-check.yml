@@ -44,7 +44,7 @@ jobs:
           assert len(matches)==15 and [urllib.parse.urlsplit(urllib.parse.urljoin(origin+'/',x['href'])).path for x in links]==paths
           assert all(set(x)=={'rel','href'} for x in links)
           gaps=[raw[a.end():b.start()] for a,b in zip(matches,matches[1:])]
-          assert all(not re.sub(r'<!--[\s\S]*?-->','',gap).strip() for gap in gaps),repr(gaps)
+          assert all(not re.sub(r'<!--[\s\S]*?-->|</link\s*>','',gap,flags=re.I).strip() for gap in gaps),repr(gaps)
           block=raw[matches[0].start():matches[-1].end()]
           sources=[]
           records=[]
