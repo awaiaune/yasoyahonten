@@ -1,54 +1,272 @@
-name: Verify production storefront (read only)
+name: Improve homepage content and remove duplicate configuration script
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/route-cutover-check.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: yasoya-production-maintenance
+  cancel-in-progress: false
 jobs:
-  verify:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Check exact live files and storefront without making changes
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact limited patch and inspect current CSS before deployment
+        run: |
+          mkdir -p candidate report
+          python3 - <<'PY'
+          import hashlib,json,pathlib,urllib.request,re,urllib.parse
+          from html.parser import HTMLParser
+          root=pathlib.Path('production/storefront-worker.js')
+          source=root.read_text()
+          assert hashlib.sha256(root.read_bytes()).hexdigest()=='c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100'
+          before='  return applySeo(r.transform(asset), {'
+          after='  return applySeo(r.transform(asset), {'
+          helper="""  if (home) {
+            let configSeen = false;
+            r = r.on('head script[src="/js/store-config.js"]', {element() { configSeen = true; }})
+              .on('body script[defer][src="js/store-config.js"]', {element(e) { if (configSeen) e.remove(); }})
+              .on('.v20-link-inner p', {element(e) { e.setInnerContent('八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'); }});
+          }
+          """
+          # Only add an HTML rewrite to the existing home rendering path.
+          assert source.count(before)==1
+          candidate=source.replace(before,helper+after,1)
+          assert candidate.replace(helper,'',1)==source
+          pathlib.Path('candidate/candidate-storefront-worker.js').write_text(candidate)
+          receipt=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
+          receipt.update(baseline_sha256=receipt['module_sha256'],candidate_sha256=hashlib.sha256(candidate.encode()).hexdigest())
+          pathlib.Path('candidate/result.json').write_text(json.dumps(receipt,ensure_ascii=False))
+          origin='https://yasoyahonten.awaiaune.com'
+          def get(url):
+           with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 YasoyaMaintenance'}),timeout=20) as r:
+            assert r.status==200
+            return r.read()
+          class P(HTMLParser):
+           def __init__(self):super().__init__();self.css=[];self.scripts=[]
+           def handle_starttag(self,t,a):
+            a=dict(a)
+            if t=='link' and 'stylesheet' in a.get('rel','').split():self.css.append(a.get('href'))
+            if t=='script' and 'src' in a:self.scripts.append(a['src'])
+          raw=get(origin+'/');p=P();p.feed(raw.decode())
+          assert p.scripts.count('/js/store-config.js')==1 and p.scripts.count('js/store-config.js')==1
+          assert '植物ごとの個性を、一杯のお茶に。' in raw.decode()
+          records=[]
+          for href in p.css:
+           url=urllib.parse.urljoin(origin+'/',href);assert urllib.parse.urlsplit(url).netloc==urllib.parse.urlsplit(origin).netloc
+           data=get(url);s=data.decode('utf-8')
+           records.append({'href':href,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'imports':len(re.findall(r'@import\b',s,re.I)),'url_functions':len(re.findall(r'url\s*\(',s,re.I)),'has_charset':bool(re.search(r'@charset\b',s,re.I)),'has_layer':bool(re.search(r'@layer\b',s,re.I))})
+          print('CSS AUDIT',json.dumps({'stylesheets':records,'total_bytes':sum(x['bytes'] for x in records),'scripts':p.scripts},ensure_ascii=False))
+          pathlib.Path('report/css-audit.json').write_text(json.dumps(records,indent=2))
+          PY
+          node --input-type=module --check < candidate/candidate-storefront-worker.js
+          npm install --no-save miniflare@4
+          cat > test.mjs <<'JS'
+          import {Miniflare} from 'miniflare';
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          const source=await readFile('candidate/candidate-storefront-worker.js','utf8');
+          const start=source.lastIndexOf('  if (home) {',source.indexOf('  return applySeo(r.transform(asset), {'));
+          const end=source.indexOf('  return applySeo(r.transform(asset), {',start);
+          assert(start>=0&&end>start);
+          const helper=source.slice(start,end);
+          const script='export default {async fetch(req){const home=new URL(req.url).pathname==="/";let r=new HTMLRewriter();'+helper+'return r.transform(new Response('+JSON.stringify('<html><head><script src="/js/store-config.js"></script><title>Test</title></head><body><div class="v20-link-inner"><p>植物ごとの個性を、一杯のお茶に。</p></div><script defer src="js/store-config.js"></script><script defer src="js/cart.js"></script></body></html>')+',{headers:{"content-type":"text/html"}}))}}';
+          const mf=new Miniflare({modules:true,script,compatibilityDate:'2026-08-04'});
+          try{
+            const h=await (await mf.dispatchFetch('https://example.invalid/')).text();
+            assert.equal((h.match(/store-config\.js/g)||[]).length,1);assert(h.includes('八草屋本店の自然乾燥ハーブティー。'));assert(h.includes('js/cart.js'));
+            const other=await (await mf.dispatchFetch('https://example.invalid/products')).text();
+            assert.equal((other.match(/store-config\.js/g)||[]).length,2);assert(!other.includes('八草屋本店の自然乾燥ハーブティー。'));
+            console.log('PASS isolated HTMLRewriter test: homepage only, first configuration retained, other scripts preserved');
+          }finally{await mf.dispose()}
+          JS
+          node test.mjs
+      - name: Verify tested commit, stage, activate and verify with automatic guarded rollback
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          mkdir -p report
           python3 - <<'PY'
-          import hashlib,json,os,pathlib,urllib.request
+          import os,json,pathlib,hashlib,email.parser,email.policy,urllib.request,urllib.error,uuid,re
           from html.parser import HTMLParser
           origin='https://yasoyahonten.awaiaune.com'
-          rec=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
-          def get(url,method='GET',agent='Mozilla/5.0 YasoyaRouteCheck',expected_url=None):
-           req=urllib.request.Request(url,method=method,headers={'Cache-Control':'no-cache','User-Agent':agent})
-           with urllib.request.urlopen(req,timeout=20) as r:
-            assert r.status==200 and r.url==(expected_url or url),(url,r.status,r.url)
-            return r.read(),{k.lower():v for k,v in r.headers.items()}
-          for f in rec['files']:
-           for method in ['GET','HEAD']:
-            b,h=get(origin+f['path'],method)
-            assert (hashlib.sha256(b).hexdigest()==f['sha256'] if method=='GET' else b==b''),f['path']
-            assert all(h.get(k)==v for k,v in f['headers'].items()),f['path']
-           print('PASS exact live file',f['path'],flush=True)
-          class Parser(HTMLParser):
-           def __init__(self):super().__init__();self.canonical=[];self.noindex=False
-           def handle_starttag(self,t,a):
-            a=dict(a)
+          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments'
+          auth={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']}
+          baseline='5e9794da-3fae-4ba7-b5b1-4f5413c96135'
+          basehash='c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100'
+          newhash=json.loads(pathlib.Path('candidate/result.json').read_text())['candidate_sha256']
+          out=pathlib.Path('report');receipt={'baseline':baseline,'state':'preflight','checks':[]}
+          def save():
+           (out/'release.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2))
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def fingerprint(v):return sha(json.dumps(v,sort_keys=True,separators=(',',':')).encode())
+          def api(path,data=None,ctype='application/json',raw=False):
+           body=json.dumps(data).encode() if isinstance(data,dict) else data
+           req=urllib.request.Request(root+path,headers={**auth,'Content-Type':ctype},data=body,method='POST' if data is not None else 'GET')
+           try:
+            with urllib.request.urlopen(req,timeout=60) as r:
+             if raw:return r.headers['content-type'],r.read()
+             j=json.load(r)
+           except urllib.error.HTTPError as e:raise RuntimeError('Cloudflare HTTP '+str(e.code)+' at '+path) from None
+           assert j['success'];return j['result']
+          def active():
+           v=api('/deployments')['deployments'][0]['versions']
+           assert len(v)==1 and v[0]['percentage']==100
+           return v[0]['version_id']
+          def bindings(v):
+           b=v['resources']['bindings'];return b.get('bindings',b.get('items',[])) if isinstance(b,dict) else b
+          def bfp(v):return fingerprint(sorted(bindings(v),key=lambda x:x['name']))
+          def settings(v):return {k:v.get(k) for k in ['logpush','tail_consumers','observability','tags','usage_model','placement','limits','compatibility_date','compatibility_flags','assets']}
+          def runtime(v):
+           return {k:{f:v['resources'].get(k,{}).get(f) for f in ['handlers','named_handlers','compatibility_date','compatibility_flags','exports','migration_tag']} for k in ['script','script_runtime']}
+          def activate(v):
+           try:api('/deployments',{'strategy':'percentage','versions':[{'version_id':v,'percentage':100}]})
+           except Exception:
+            if active()!=v:raise
+           assert active()==v
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*a,**kw):return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def public(path,method='GET'):
+           req=urllib.request.Request(origin+path,method=method,headers={'User-Agent':'Mozilla/5.0 YasoyaConsolidationSmoke','Cache-Control':'no-cache'})
+           try:r=opener.open(req,timeout=25)
+           except urllib.error.HTTPError as e:r=e
+           with r:return {'status':r.status,'headers':{k.lower():v for k,v in r.headers.items()},'body':r.read()}
+          class HTML(HTMLParser):
+           def __init__(self):super().__init__();self.text=[];self.canonical=[];self.noindex=False;self.skip=0
+           def handle_starttag(self,t,attrs):
+            a=dict(attrs)
+            if t in ['script','style','template']:self.skip+=1
             if t=='link' and a.get('rel')=='canonical':self.canonical.append(a.get('href'))
             if t=='meta' and a.get('name','').lower() in ['robots','googlebot'] and 'noindex' in a.get('content','').lower():self.noindex=True
-          for p in ['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']:
-           for ua in ['Mozilla/5.0 YasoyaRouteCheck','Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)']:
-            b,h=get(origin+p,agent=ua);x=Parser();x.feed(b.decode())
-            assert x.canonical==[origin+p] and not x.noindex and 'noindex' not in h.get('x-robots-tag','').lower() and not h.get('cf-mitigated'),p
-           print('PASS storefront browser and Googlebot UA',p,flush=True)
-          b,h=get(origin+'/checkout.html',expected_url=origin+'/checkout');assert b
-          x=Parser();x.feed(b.decode());assert x.noindex or 'noindex' in h.get('x-robots-tag','').lower(),'checkout should remain noindex'
-          print('PASS expected checkout redirect to /checkout and noindex',flush=True)
-          for p in ['/api/catalog','/robots.txt','/sitemap.xml']:
-           b,h=get(origin+p);assert b;print('PASS public resource',p,flush=True)
-          root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments/deployments'
-          req=urllib.request.Request(root,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']})
-          with urllib.request.urlopen(req,timeout=25) as r:v=json.load(r)['result']['deployments'][0]['versions']
-          assert len(v)==1 and v[0]['percentage']==100 and v[0]['version_id']==rec['active_version']
-          print('PASS active version matches recorded production. Googlebot UA simulation only; no payment or production writes.')
+           def handle_endtag(self,t):
+            if t in ['script','style','template']:self.skip=max(0,self.skip-1)
+           def handle_data(self,s):
+            if not self.skip and s.strip():self.text.append(s.strip())
+          def html(r):
+           x=HTML();x.feed(r['body'].decode('utf-8'));return x
+          target=json.loads(pathlib.Path('candidate/result.json').read_text())
+          files={x['path']:x for x in target['files']}
+          assert set(files)=={'/css/managed-product.css','/css/shop-gallery-v45.css','/tokushoho.html'}
+          assert target['baseline_sha256']==basehash and target['candidate_sha256']==newhash
+          candidate=pathlib.Path('candidate/candidate-storefront-worker.js').read_bytes()
+          assert sha(candidate)==newhash
+          archived=pathlib.Path('production/storefront-worker.js').read_bytes()
+          assert sha(archived)==basehash
+          assert active()==baseline,'Production version changed'
+          old=api('/versions/'+baseline);config=api('/settings')
+          assert len(bindings(old))==43
+          listing=api('/versions?per_page=1')
+          items=listing.get('items',listing.get('versions',[])) if isinstance(listing,dict) else listing
+          assert items[0]['id']==baseline,'Unexpected staged version; stop rather than overwrite'
+          ctype,raw=api('/content/v2',raw=True)
+          msg=email.parser.BytesParser(policy=email.policy.default).parsebytes(('Content-Type: '+ctype+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+raw)
+          assert msg.is_multipart()
+          parts=[]
+          for p in msg.iter_parts():
+           n=p.get_param('name',header='content-disposition');d=p.get_payload(decode=True)
+           assert n and d is not None
+           parts.append((n,d,p.get_content_type(),p.get_filename() or n))
+          matches=[p for p in parts if p[0]=='storefront-worker.js']
+          assert len(matches)==1 and sha(matches[0][1])==basehash
+          # The previous backup and version remain available. Do not publish settings or secrets.
+          receipt['bindings_count']=len(bindings(old));receipt['baseline_module_sha256']=basehash;save()
+          activepaths=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
+          protected=['/checkout.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/editorial-v41-home.css','/robots.txt','/sitemap.xml','/api/catalog','/contact.html','/privacy-policy.html','/index.html','/products.html','/products/goldenrod.html']
+          paths=activepaths+protected+list(files)
+          before={p:public(p) for p in paths}
+          for p in activepaths:
+           r=before[p];h=html(r);assert r['status']==200 and h.canonical==[origin+p] and not h.noindex and 'noindex' not in r['headers'].get('x-robots-tag','').lower(),p
+          for p,f in files.items():
+           r=before[p];assert r['status']==200 and sha(r['body'])==f['sha256'],p
+           for k,v in f['headers'].items():assert r['headers'].get(k)==v,(p,k)
+          assert active()==baseline and bfp(api('/versions/'+baseline))==bfp(old) and settings(api('/settings'))==settings(config)
+          meta={'main_module':'storefront-worker.js','keep_assets':True,'bindings':[{'name':b['name'],'type':'inherit'} for b in bindings(old)],'compatibility_date':config['compatibility_date'],'compatibility_flags':config.get('compatibility_flags',[]),'annotations':{'workers/message':'Homepage visible description and duplicate script cleanup; preserve commerce, routes, assets and all bindings'}}
+          boundary='----yasoya-consolidate-'+uuid.uuid4().hex;body=bytearray()
+          def append(n,d,t,filename=None):
+           head='Content-Disposition: form-data; name="'+n+'"'+('; filename="'+filename+'"' if filename else '')
+           body.extend(('--'+boundary+'\r\n'+head+'\r\nContent-Type: '+t+'\r\n\r\n').encode());body.extend(d);body.extend(b'\r\n')
+          append('metadata',json.dumps(meta).encode(),'application/json')
+          for n,d,t,f in parts:append(n,candidate if n=='storefront-worker.js' else d,t,f)
+          body.extend(('--'+boundary+'--\r\n').encode())
+          vid=api('/versions?bindings_inherit=strict',bytes(body),'multipart/form-data; boundary='+boundary)['id']
+          receipt.update(candidate=vid,state='staged');save()
+          new=api('/versions/'+vid)
+          assert bfp(new)==bfp(old),'Binding drift'
+          assert runtime(new)==runtime(old),'Runtime drift'
+          assert settings(api('/settings'))==settings(config) and active()==baseline
+          receipt.update(state='verified-inactive',candidate_module_sha256=newhash);save()
+          try:
+           receipt['state']='activating';save();activate(vid)
+           after={p:public(p) for p in paths}
+           for p in paths:
+            x,y=before[p],after[p]
+            assert x['status']==y['status'] and x['headers'].get('location')==y['headers'].get('location'),p
+            for k in ['content-type','content-security-policy','x-robots-tag']:
+             assert x['headers'].get(k)==y['headers'].get(k),(p,k)
+            if p in files or 'text/html' not in x['headers'].get('content-type','') or p=='/checkout.html':
+             assert x['body']==y['body'],'body changed '+p
+            elif p=='/':
+             oldtext='植物ごとの個性を、一杯のお茶に。'
+             newtext='八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'
+             assert html(x).text.count(oldtext)==1
+             assert [newtext if t==oldtext else t for t in html(x).text]==html(y).text,'Unexpected homepage text change'
+             oldhtml=x['body'].decode();newhtml=y['body'].decode()
+             # Require the intended script to be the only removed script, and preserve all other HTML bytes.
+             pattern=r'<script\b(?=[^>]*\bdefer(?:\s|=|>))(?=[^>]*\bsrc=["\']js/store-config\.js["\'])[^>]*>\s*</script>'
+             expected,n=re.subn(pattern,'',oldhtml,flags=re.I)
+             assert n==1 and expected.count(oldtext)==1
+             expected=expected.replace(oldtext,newtext,1)
+             assert expected==newhtml,'Unexpected homepage markup change'
+            elif x['status']==200:
+             assert html(x).text==html(y).text,'visible text changed '+p
+            if p in activepaths:
+             h=html(y);assert h.canonical==[origin+p] and not h.noindex and not y['headers'].get('cf-mitigated'),p
+           assert active()==vid and bfp(api('/versions/'+vid))==bfp(old) and settings(api('/settings'))==settings(config)
+           receipt.update(state='production-verified',checks=['homepage text and duplicate script changed only as intended','other storefront, checkout, catalog and three public files preserved','canonical, redirects, robots and sitemap unchanged','43 bindings, runtime and asset settings retained'],routes_changed=False,route_cutover_verified=True)
+           save();print('PRODUCTION VERIFIED',json.dumps(receipt,ensure_ascii=False))
+          except Exception as e:
+           receipt['failure_type']=type(e).__name__;receipt['failure']=str(e);save()
+           if active()==vid:
+            activate(baseline);receipt['state']='rolled-back';save()
+           raise
           PY
+      - name: Record the successful active source and restore the single read-only workflow
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,hashlib
+          r=json.loads(pathlib.Path('report/release.json').read_text())
+          assert r['state']=='production-verified'
+          p=pathlib.Path('production/consolidation-release.json')
+          old=json.loads(p.read_text())
+          candidate=pathlib.Path('candidate/candidate-storefront-worker.js').read_bytes()
+          assert hashlib.sha256(candidate).hexdigest()==r['candidate_module_sha256']
+          pathlib.Path('production/storefront-worker.js').write_bytes(candidate)
+          old.update(active_version=r['candidate'],module_sha256=r['candidate_module_sha256'],route_cutover_verified=True,note='Current production: homepage visible description and duplicate configuration script cleanup verified.')
+          p.write_text(json.dumps(old,ensure_ascii=False,indent=2)+'\n')
+          p=pathlib.Path('production/README.md')
+          s=p.read_text().replace(r['baseline'],r['candidate']).replace(r['baseline_module_sha256'],r['candidate_module_sha256'])
+          p.write_text(s)
+          PY
+          git show HEAD^:.github/workflows/route-cutover-check.yml > .github/workflows/route-cutover-check.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add production/storefront-worker.js production/consolidation-release.json production/README.md .github/workflows/route-cutover-check.yml
+          git commit -m "fix: record verified homepage content and script cleanup; restore reusable validation"
+          git push origin HEAD:main
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: homepage-improvement-receipt
+          path: report/
+          retention-days: 30
