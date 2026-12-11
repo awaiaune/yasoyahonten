@@ -43,7 +43,8 @@ jobs:
            if len(links)>before:matches.append(m)
           assert len(matches)==15 and [urllib.parse.urlsplit(urllib.parse.urljoin(origin+'/',x['href'])).path for x in links]==paths
           assert all(set(x)=={'rel','href'} for x in links)
-          assert all(not raw[a.end():b.start()].strip() for a,b in zip(matches,matches[1:]))
+          gaps=[raw[a.end():b.start()] for a,b in zip(matches,matches[1:])]
+          assert all(not re.sub(r'<!--[\s\S]*?-->','',gap).strip() for gap in gaps),repr(gaps)
           block=raw[matches[0].start():matches[-1].end()]
           sources=[]
           records=[]
@@ -65,7 +66,7 @@ jobs:
           except urllib.error.HTTPError as e:
            assert e.code==404,e.code
           else:raise AssertionError('Bundle URL already in use')
-          newlink='<link rel="stylesheet" href="'+bundlepath+'">'
+          newlink='<link rel="stylesheet" href="'+bundlepath+'">'+''.join(gaps)
           assert raw.count(block)==1
           changed=raw.replace(block,newlink,1)
           source=pathlib.Path('production/storefront-worker.js').read_text()
