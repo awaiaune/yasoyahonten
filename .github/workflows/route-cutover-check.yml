@@ -22,10 +22,10 @@ jobs:
           from html.parser import HTMLParser
           origin='https://yasoyahonten.awaiaune.com'
           rec=json.loads(pathlib.Path('production/consolidation-release.json').read_text())
-          def get(url,method='GET',agent='Mozilla/5.0 YasoyaRouteCheck'):
+          def get(url,method='GET',agent='Mozilla/5.0 YasoyaRouteCheck',expected_url=None):
            req=urllib.request.Request(url,method=method,headers={'Cache-Control':'no-cache','User-Agent':agent})
            with urllib.request.urlopen(req,timeout=20) as r:
-            assert r.status==200 and r.url==url,(url,r.status,r.url)
+            assert r.status==200 and r.url==(expected_url or url),(url,r.status,r.url)
             return r.read(),{k.lower():v for k,v in r.headers.items()}
           for f in rec['files']:
            for method in ['GET','HEAD']:
@@ -44,7 +44,10 @@ jobs:
             b,h=get(origin+p,agent=ua);x=Parser();x.feed(b.decode())
             assert x.canonical==[origin+p] and not x.noindex and 'noindex' not in h.get('x-robots-tag','').lower() and not h.get('cf-mitigated'),p
            print('PASS storefront browser and Googlebot UA',p,flush=True)
-          for p in ['/checkout.html','/api/catalog','/robots.txt','/sitemap.xml']:
+          b,h=get(origin+'/checkout.html',expected_url=origin+'/checkout');assert b
+          x=Parser();x.feed(b.decode());assert x.noindex or 'noindex' in h.get('x-robots-tag','').lower(),'checkout should remain noindex'
+          print('PASS expected checkout redirect to /checkout and noindex',flush=True)
+          for p in ['/api/catalog','/robots.txt','/sitemap.xml']:
            b,h=get(origin+p);assert b;print('PASS public resource',p,flush=True)
           root='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/yasoya-honten-payments/deployments'
           req=urllib.request.Request(root,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']})
