@@ -3,8 +3,8 @@
 ## 現在の稼働コード（2026-12-11 JST）
 
 - 本番: `yasoya-honten-payments` / https://yasoyahonten.awaiaune.com/
-- 本番バージョン: `f583f242-55bc-4fc8-ad97-2f55d605217c`
-- `production/storefront-worker.js` SHA-256: `662317aa2a8b6bcad77ef54178ffe6081fbac18708a4877e13f4cbcc91a4426e`
+- 本番バージョン: `e4b7c071-9636-4101-bda5-018f58938a70`
+- `production/storefront-worker.js` SHA-256: `7e7ff60fef0a3ea75897775facf6639e65b2a26429b377fe84e6795eafab813b`
 - 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。同一稼働版の保存済みコードは `production/admin-worker.js`。
 - 本番コードと43バインディングの検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48660319045
 - CSS2ファイルと特商法の統合、旧3ルート解除後の再検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48706250906
@@ -27,3 +27,5 @@
 統合候補PR: https://github.com/awaiaune/yasoyahonten/pull/13 （未マージ）。過去の個別ワークフローは除去し、手動の読み取り専用検証だけを残す。mainへの統合はコード記録の更新であり、デプロイを意味しない。
 
 トップページは15個のCSSを順序保持で /css/home-bundle.css に統合。元のCSSは他ページとの互換のためASSETSに維持。今後トップ専用のCSS修正は統合側と共通スタイルの整合性を確認して行う。
+
+トップページのGoogle Fontsは既存URLをHTMLから直接読み込み、2ドメインへpreconnectする。display=swapと既存の書体・ウェイトを維持。外部取得の失敗時も代替フォントで表示。

@@ -1,6 +1,6 @@
 {
-  "active_version": "f583f242-55bc-4fc8-ad97-2f55d605217c",
-  "module_sha256": "662317aa2a8b6bcad77ef54178ffe6081fbac18708a4877e13f4cbcc91a4426e",
+  "active_version": "e4b7c071-9636-4101-bda5-018f58938a70",
+  "module_sha256": "7e7ff60fef0a3ea75897775facf6639e65b2a26429b377fe84e6795eafab813b",
   "files": [
     {
       "path": "/css/managed-product.css",
@@ -37,8 +37,8 @@
     },
     {
       "path": "/css/home-bundle.css",
-      "sha256": "d7957d239938cfb3ece51202def2ef8a7a1e4cacee2f7feb3939497af3e338be",
-      "size": 40492,
+      "sha256": "26ea7174b43f6863ac49d3514560c80a2dffb32d73d0bf7f03659746efd5ef96",
+      "size": 40313,
       "headers": {
         "content-type": "text/css; charset=utf-8",
         "cache-control": "no-store",
@@ -47,5 +47,5 @@
     }
   ],
   "route_cutover_verified": true,
-  "note": "Homepage CSS consolidated with original order; old shared asset paths retained."
+  "note": "Homepage CSS consolidated; Google Fonts direct discovery and preconnect verified."
 }
