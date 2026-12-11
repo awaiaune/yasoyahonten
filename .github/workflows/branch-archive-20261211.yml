@@ -1,45 +1,47 @@
-name: One-time repository branch archive before consolidation
+name: Preserve all branch history in a single permanent archive tag
 on:
   push:
     branches: [audit/indexing-20261208]
     paths: ['.github/workflows/branch-archive-20261211.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: yasoya-branch-archive
+  cancel-in-progress: false
 jobs:
   archive:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Archive all remote branch tips and their reachable Git history
-        env:
-          REPO: ${{ github.repository }}
+      - uses: actions/checkout@v4
+        with:
+          ref: audit/indexing-20261208
+          fetch-depth: 0
+      - name: Preserve every branch tip without merging any source changes into main
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/branch-archive"
-          git clone --mirror "https://github.com/$REPO.git" "$RUNNER_TEMP/repo.git"
-          git -C "$RUNNER_TEMP/repo.git" for-each-ref --format='%(objectname) %(refname)' refs/heads/ > "$RUNNER_TEMP/branch-archive/branches.txt"
-          git -C "$RUNNER_TEMP/repo.git" bundle create "$RUNNER_TEMP/branch-archive/branches.bundle" --branches --tags
-          git -C "$RUNNER_TEMP/repo.git" bundle verify "$RUNNER_TEMP/branch-archive/branches.bundle"
-          git bundle list-heads "$RUNNER_TEMP/branch-archive/branches.bundle" > "$RUNNER_TEMP/branch-archive/bundle-refs.txt"
-          python3 - <<'PY'
-          import pathlib,os
-          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'branch-archive'
-          branches=set((p/'branches.txt').read_text().splitlines())
-          bundled=set((p/'bundle-refs.txt').read_text().splitlines())
-          assert branches and branches <= bundled, 'Branch backup incomplete'
-          print('Verified branch heads:',len(branches))
-          print('\n'.join(sorted(branches)))
-          PY
-          cat > "$RUNNER_TEMP/branch-archive/RESTORE.txt" <<'EOF'
-          This archive preserves the listed branch tips and reachable Git objects.
-          To restore locally: git clone --mirror branches.bundle restored.git
-          Then inspect refs/heads and push only individually approved restored branches.
-          This is NOT a backup of Cloudflare runtime settings, D1, assets, or secrets.
-          No branch has been deleted, and no production settings have changed.
-          EOF
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pre-consolidation-git-branch-archive
-          path: ${{ runner.temp }}/branch-archive/
-          retention-days: 90
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune
+          git ls-remote --heads origin | sort -k2 > "$RUNNER_TEMP/branch-refs.txt"
+          test "$(wc -l < "$RUNNER_TEMP/branch-refs.txt")" -eq 40
+          tag=archive/pre-consolidation-20261211
+          test -z "$(git ls-remote --tags origin "refs/tags/$tag")"
+          args=()
+          while read -r sha ref; do
+            git cat-file -e "$sha^{commit}"
+            args+=(-p "$sha")
+          done < "$RUNNER_TEMP/branch-refs.txt"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          # Synthetic archive commit; never added to main or any branch.
+          archive=$(printf '%s\n' 'Archive all former branch histories; no content merge or deployment' | git commit-tree "$tree" "${args[@]}")
+          while read -r sha ref; do git merge-base --is-ancestor "$sha" "$archive"; done < "$RUNNER_TEMP/branch-refs.txt"
+          git ls-remote --heads origin | sort -k2 | cmp "$RUNNER_TEMP/branch-refs.txt" -
+          { printf '%s\n\n' 'Permanent branch history archive. Original refs and commit IDs:'; cat "$RUNNER_TEMP/branch-refs.txt"; } > "$RUNNER_TEMP/tag-message.txt"
+          git tag -a "$tag" "$archive" -F "$RUNNER_TEMP/tag-message.txt"
+          git push origin "refs/tags/$tag"
+          test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$archive"
+          echo "PASS permanent archive tag $tag, 40/40 verified branch histories, archive commit $archive"
+          echo "No branch deletion, no main update, no deployment."
