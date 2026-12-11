@@ -1,98 +1,15 @@
-# 八草屋本店 Worker v2.0
+# 八草屋本店
 
-Square決済とResend注文メールを処理するCloudflare Workerです。
+本番ショップ: https://yasoyahonten.awaiaune.com/
+管理画面: https://admin.awaiaune.com/
 
-## 同梱内容
+現在の運用・稼働版・履歴の保存方法は [production/README.md](production/README.md) を参照。
 
-```text
-worker/
-├── src/
-│   ├── index.js       決済・メール・API本体
-│   └── catalog.js     商品、価格、上限、送料
-├── wrangler.jsonc     Cloudflare設定
-├── package.json
-└── .gitignore
+- `production/storefront-worker.js` : 本番Workerの検証済み稼働コード
+- `production/admin-worker.js` : 現在の管理Workerと同じ版の保存済みコード
+- `production/consolidation-release.json` : 公開ファイルの検証基準
+- Actions: 手動の読み取り専用本番検証のみ
 
-site/js/checkout.js     購入者情報をWorkerへ送る最新版
-```
+**注意:** ルートに残る旧HTML/CSS/JSおよび `worker/` は旧世代のコード。現在の本番の完全なASSETSを取得できるまで保全している。これらをそのままデプロイしないこと。Cloudflare Buildsは無効のまま維持し、実稼働設定・全ASSETS・データ接続を確認するまで自動デプロイを再開しない。
 
-## 現在の商品設定
-
-- レモンバーム 10g：980円、最大10個
-- ヨモギ 10g：980円、最大10個
-- セイタカアワダチソウ 10g：980円、最大10個
-- 送料：350円
-- 商品合計3,000円以上：送料無料
-
-## GitHubへ置く場所
-
-既存サイトのリポジトリへ、次のように追加します。
-
-```text
-サイトのルート/
-├── index.html
-├── js/
-│   └── checkout.js   ← 同梱版へ置換
-└── worker/           ← フォルダごと追加
-```
-
-## Cloudflare Workerに必要なSecrets
-
-Cloudflare DashboardのWorkerで、以下をSecretとして登録します。
-
-- `SQUARE_ACCESS_TOKEN`
-- `RESEND_API_KEY`
-
-SecretはGitHubや`wrangler.jsonc`へ絶対に書かないでください。
-
-## `wrangler.jsonc`で確認する値
-
-- `SQUARE_ENVIRONMENT`
-- `SQUARE_LOCATION_ID`
-- `ALLOWED_ORIGINS`
-- `RESEND_FROM_EMAIL`
-- `ORDER_NOTIFICATION_EMAIL`
-- `REPLY_TO_EMAIL`
-- `SITE_URL`
-
-Resendで認証したドメインが`send.awaiaune.com`なら、送信元は例えば以下です。
-
-```text
-八草屋本店 <order@send.awaiaune.com>
-```
-
-## CloudflareとGitHubを連携する設定
-
-Cloudflare Workerの設定画面からGitHubリポジトリを接続します。
-
-- Production branch：サイトで使用しているブランチ（通常`main`）
-- Root directory：`worker`
-- Build command：空欄でOK
-- Deploy command：`npx wrangler deploy`
-
-接続後は、GitHubの`worker/`内を更新してCommitすると、Workerが自動デプロイされます。
-
-## 最初のテスト
-
-1. GitHubへアップロードしてCommit
-2. CloudflareのBuildが成功したことを確認
-3. `/api/health`を開く
-4. `version`が`2.0.0`になっていることを確認
-5. Sandboxでテスト購入
-6. Square API Logsで`COMPLETED`を確認
-7. 管理者メールと購入者メールの両方を確認
-
-## 本番切替
-
-本番へ切り替える際は、SandboxとProductionを混在させないでください。
-
-- `worker/wrangler.jsonc`
-  - `SQUARE_ENVIRONMENT`: `production`
-  - `SQUARE_LOCATION_ID`: Production Location ID
-- Cloudflare Secret
-  - `SQUARE_ACCESS_TOKEN`: Production Access Tokenへ上書き
-- `js/store-config.js`
-  - Production Application ID
-  - Production Location ID
-
-本番公開前に、少額の実決済と返金テストを行ってください。
+過去の全40ブランチと一時作業はアーカイブタグ `archive/pre-consolidation-20261211` に保存済み。新規の常設ブランチや修正専用Workerを増やさない。

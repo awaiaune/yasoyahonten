@@ -1,8 +1,5 @@
-name: Verify live storefront after route removal
+name: Verify production storefront (read only)
 on:
-  push:
-    branches: [audit/indexing-20261208]
-    paths: ['.github/workflows/route-cutover-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,5 +50,5 @@ jobs:
           req=urllib.request.Request(root,headers={'Authorization':'Bearer '+os.environ['CF_API_TOKEN']})
           with urllib.request.urlopen(req,timeout=25) as r:v=json.load(r)['result']['deployments'][0]['versions']
           assert len(v)==1 and v[0]['percentage']==100 and v[0]['version_id']==rec['active_version']
-          print('PASS active version unchanged. Route assignments not visible to this token; Googlebot UA simulation only; no payment or production writes.')
+          print('PASS active version matches recorded production. Googlebot UA simulation only; no payment or production writes.')
           PY

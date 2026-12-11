@@ -5,7 +5,7 @@
 - 本番: `yasoya-honten-payments` / https://yasoyahonten.awaiaune.com/
 - 本番バージョン: `5e9794da-3fae-4ba7-b5b1-4f5413c96135`
 - `production/storefront-worker.js` SHA-256: `c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100`
-- 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。現行版の記録は `maintenance/ui-release-record-20261123/deployed/admin-worker.js`。
+- 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。同一稼働版の保存済みコードは `production/admin-worker.js`。
 - 本番コードと43バインディングの検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48660319045
 - CSS2ファイルと特商法の統合、旧3ルート解除後の再検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48706250906
 - 修正用2 Workerの削除をAPIで確認: https://github.com/awaiaune/yasoyahonten/actions/runs/48706943275
@@ -22,6 +22,6 @@
 
 現行のWorker JSは取得済みだが、完全な再現可能ビルドではない。静的ASSETSの正確な由来と管理Worker、既存バインディングを保全する。旧ルートHTMLや `worker/wrangler.jsonc` をそのまま公開しない。Cloudflare Buildsはユーザー確認時に無効、指定本番ブランチは `production/v53-port-20261031`。mainへ切り替える前に旧フック・トリガー・参照先を整理する。workers.dev旧APIは利用状況確認前に停止しない。
 
-全40ブランチの検証済みGit bundle: https://github.com/awaiaune/yasoyahonten/actions/runs/48643787147/artifacts/16454856090 （期限2027-03-10 UTC）。期限切れしない履歴保存と、以降の作業コミットの保存も行った後に不要ブランチを削除する。バックアップ確認なしの履歴書き換え・ブランチ削除は禁止。
+永続アーカイブタグ `archive/pre-consolidation-20261211`（40/40コミットの親を検証済み、アーカイブコミット `a172e2e263268444c71d6d0274f4b2cb98da3690`）。旧診断・デプロイ・記録はこのタグの履歴に退避。全40ブランチの検証済みGit bundle: https://github.com/awaiaune/yasoyahonten/actions/runs/48643787147/artifacts/16454856090 （期限2027-03-10 UTC）。削除前に現時点の各ブランチ先端がアーカイブまたはmainの祖先であることを再確認する。バックアップ確認なしの履歴書き換え・ブランチ削除は禁止。
 
-統合候補PR: https://github.com/awaiaune/yasoyahonten/pull/13 （未マージ）。一時ワークフローを含むPRをそのままmainへ入れて完了扱いにしない。
+統合候補PR: https://github.com/awaiaune/yasoyahonten/pull/13 （未マージ）。過去の個別ワークフローは除去し、手動の読み取り専用検証だけを残す。mainへの統合はコード記録の更新であり、デプロイを意味しない。
