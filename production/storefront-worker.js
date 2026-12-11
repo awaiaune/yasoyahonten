@@ -4893,6 +4893,12 @@ async function renderV53(request, env) {
   }
   r = r.on("body", { element: /* @__PURE__ */ __name((e) => e.append('<script src="/js/managed-storefront.js"><\/script>', { html: true }), "element") });
   const url = p ? u.origin + productPath(p) : home ? u.origin + "/" : await shopCanonical(env, u.origin);
+  if (home) {
+  let configSeen = false;
+  r = r.on('head script[src="/js/store-config.js"]', {element() { configSeen = true; }})
+    .on('body script[defer][src="js/store-config.js"]', {element(e) { if (configSeen) e.remove(); }})
+    .on('.v20-link-inner p', {element(e) { e.setInnerContent('八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'); }});
+}
   return applySeo(r.transform(asset), {
     product: p,
     products,

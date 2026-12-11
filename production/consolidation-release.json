@@ -1,6 +1,6 @@
 {
-  "active_version": "5e9794da-3fae-4ba7-b5b1-4f5413c96135",
-  "module_sha256": "c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100",
+  "active_version": "cf2fa475-1df3-4270-bafc-987b13e2da4e",
+  "module_sha256": "bd873021c12781896e36c23fc53f9dddcfdde98dc54342308ba16ed1ec7f6677",
   "files": [
     {
       "path": "/css/managed-product.css",
@@ -36,6 +36,6 @@
       }
     }
   ],
-  "route_cutover_verified": false,
-  "note": "Live bytes verified; route assignments require dashboard confirmation. No production writes."
+  "route_cutover_verified": true,
+  "note": "Current production: homepage visible description and duplicate configuration script cleanup verified."
 }

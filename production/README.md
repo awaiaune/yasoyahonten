@@ -3,8 +3,8 @@
 ## 現在の稼働コード（2026-12-11 JST）
 
 - 本番: `yasoya-honten-payments` / https://yasoyahonten.awaiaune.com/
-- 本番バージョン: `5e9794da-3fae-4ba7-b5b1-4f5413c96135`
-- `production/storefront-worker.js` SHA-256: `c02acea389d76314121320aacb9bc73309a2ceeeef23477ca038c42c2961f100`
+- 本番バージョン: `cf2fa475-1df3-4270-bafc-987b13e2da4e`
+- `production/storefront-worker.js` SHA-256: `bd873021c12781896e36c23fc53f9dddcfdde98dc54342308ba16ed1ec7f6677`
 - 管理: `yasoya-honten-admin` / https://admin.awaiaune.com/ ; バージョン `d181d5ab-36ea-44aa-9e26-502fbcccd3cb`。同一稼働版の保存済みコードは `production/admin-worker.js`。
 - 本番コードと43バインディングの検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48660319045
 - CSS2ファイルと特商法の統合、旧3ルート解除後の再検証: https://github.com/awaiaune/yasoyahonten/actions/runs/48706250906
