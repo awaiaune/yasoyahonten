@@ -45,3 +45,8 @@ node production/ssg/build-static-storefront.mjs
 - READ=1、BUILD=1。初回生成前は従来の動的配信へフォールバックし、管理者が初回更新に成功すれば一括切替される。公開ページ・canonical・疑似Googlebot UA・決済関連の公開応答・管理認証を比較し正常。購入・DB更新は未実施。実際の管理UIのログインと初回R2書込は未確認。
 - 実行結果: https://github.com/awaiaune/yasoyahonten/actions/runs/49208915696 。一回限りのデプロイトリガーは削除済み。
 - 次: 管理画面ホームの「サイトを更新」を押し、成功後に全ページの `X-Yasoya-Storefront: static-snapshot`、R2配信、商品情報とカート等を確認する。公開確認後、現行稼働版の正本と運用記録をmainに統合する。上部の未デプロイ記述は従来の計画段階の記録であり、この節が最新。
+
+## 2026-12-14 15:25 JST 初回生成・管理UI最小化の検証
+- ユーザーが管理画面から初回更新成功を報告。公開スナップショット日時 2026-12-14T06:20:28.180Z。4正規URL、4情報ページ、robots.txt、sitemap.xml の静的配信を実環境で確認。74関連リソース全件成功。一般UAと疑似GooglebotのHTML一致、正規URL・旧URL転送・廃止商品410・決済noindex・動的catalog API正常。 https://github.com/awaiaune/yasoyahonten/actions/runs/49226716653
+- 管理画面は機能追加に必要な最小限のUIだけとし、依頼のない見出し・説明文・装飾的テキストは追加しない。「今日のお店」という完全一致の見出しとサイト更新の初期説明文を除去するコードを反映。管理Worker現行版 `1e552f3d-59a0-40d5-9dd5-5f77eae91acb`、SHA-256 `cef7c4189e8037f6628c81600fe28adad7d0d7420e72ba6ecb8ae15af1fd044c`。既存6バインディング・Access・公開Workerを保持。ログ https://github.com/awaiaune/yasoyahonten/actions/runs/49226798805 。認証後のDOM表示は所有者による再読込確認が必要。
+- 一回限りのデプロイトリガーは再度除去。Googleの実クロール・インデックス登録は未確認。現行の検索対象4URLをSearch Consoleで公開URLテスト後に各1回登録リクエストする。
