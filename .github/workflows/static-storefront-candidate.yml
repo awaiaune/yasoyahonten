@@ -1,0 +1,92 @@
+name: Static storefront candidate
+on:
+  push:
+    branches: [work/static-storefront-20261214]
+    paths:
+      - 'production/**'
+      - '.github/workflows/static-storefront-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test and build both Worker candidates
+        run: node production/ssg/build-static-storefront.mjs
+      - name: Record candidate checksums
+        run: |
+          cd production
+          sha256sum storefront-worker.static-candidate.mjs admin-worker.static-candidate.mjs > static-candidate.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-storefront-candidates
+          path: |
+            production/storefront-worker.static-candidate.mjs
+            production/admin-worker.static-candidate.mjs
+            production/static-candidate.sha256
+            production/ssg/README.md
+          if-no-files-found: error
+          retention-days: 14
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current Cloudflare configuration (no changes)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          account=os.environ.get('CF_ACCOUNT_ID')
+          token=os.environ.get('CF_API_TOKEN')
+          if not account or not token:
+              raise SystemExit('Cloudflare credentials not available to this workflow')
+          root='https://api.cloudflare.com/client/v4/accounts/'+account
+          def get(path):
+              try:
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      obj=json.load(r)
+                  if not obj.get('success'): raise RuntimeError('API rejected read')
+                  return obj['result']
+              except urllib.error.HTTPError as e:
+                  print('READ BLOCKED',path,e.code)
+                  return None
+          expected={'yasoya-honten-payments':'6e1f4939-ac57-4b38-a2cf-45b6f56b0add','yasoya-honten-admin':'a8487d52-ce80-4ef9-a5c4-32f67b373587'}
+          for name, baseline in expected.items():
+              base='/workers/scripts/'+name
+              dep=get(base+'/deployments')
+              if not dep: raise SystemExit('Cannot verify active deployment: '+name)
+              ds=dep if isinstance(dep,list) else dep.get('deployments',[])
+              if not ds: raise SystemExit('No deployments: '+name)
+              versions=ds[0].get('versions',[])
+              print(name,'active',json.dumps(versions))
+              if len(versions)!=1 or versions[0].get('version_id')!=baseline or versions[0].get('percentage')!=100:
+                  raise SystemExit('Active version differs from saved baseline; do not deploy')
+              settings=get(base+'/settings')
+              if settings is None: raise SystemExit('Settings unavailable')
+              bindings=settings.get('bindings',[])
+              print(name,'binding count',len(bindings),'ASSETS present',any(b.get('name')=='ASSETS' for b in bindings),'snapshot binding present',any(b.get('name')=='STOREFRONT_SNAPSHOTS' for b in bindings))
+              print(name,'settings keys',sorted(settings.keys()),'compatibility',settings.get('compatibility_date'),settings.get('compatibility_flags'))
+              ver=get(base+'/versions/'+baseline)
+              if ver is None: raise SystemExit('Version metadata unavailable')
+              print(name,'version metadata keys',sorted(ver.keys()),'resources keys',sorted(ver.get('resources',{}).keys()))
+              latest=get(base+'/versions')
+              if latest:
+                  items=latest if isinstance(latest,list) else latest.get('items',latest.get('versions',[]))
+                  print(name,'latest version id',items[0].get('id') if items else 'unknown')
+          buckets=get('/r2/buckets')
+          if buckets is not None:
+              items=buckets if isinstance(buckets,list) else buckets.get('buckets',[])
+              print('Snapshot bucket exists:',any(b.get('name')=='yasoya-storefront-snapshots' for b in items))
+          else:
+              print('R2 bucket listing unavailable; configuration requires dashboard access or suitable token')
+          print('Read-only preflight finished; no Cloudflare changes made')
+          PY
