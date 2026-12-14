@@ -39,8 +39,8 @@ jobs:
     steps:
       - name: Read current Cloudflare configuration (no changes)
         env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request, urllib.error
@@ -73,7 +73,7 @@ jobs:
               settings=get(base+'/settings')
               if settings is None: raise SystemExit('Settings unavailable')
               bindings=settings.get('bindings',[])
-              print(name,'binding count',len(bindings),'binding names/types',json.dumps(sorted([(b.get('name'),b.get('type')) for b in bindings],key=lambda x:str(x[0]))))
+              print(name,'binding count',len(bindings),'ASSETS present',any(b.get('name')=='ASSETS' for b in bindings),'snapshot binding present',any(b.get('name')=='STOREFRONT_SNAPSHOTS' for b in bindings))
               print(name,'settings keys',sorted(settings.keys()),'compatibility',settings.get('compatibility_date'),settings.get('compatibility_flags'))
               ver=get(base+'/versions/'+baseline)
               if ver is None: raise SystemExit('Version metadata unavailable')
