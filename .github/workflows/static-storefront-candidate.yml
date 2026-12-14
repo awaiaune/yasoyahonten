@@ -90,3 +90,10 @@ jobs:
               print('R2 bucket listing unavailable; configuration requires dashboard access or suitable token')
           print('Read-only preflight finished; no Cloudflare changes made')
           PY
+  seo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify static public pages and all linked local resources
+        run: python3 production/ssg/verify-public.py
