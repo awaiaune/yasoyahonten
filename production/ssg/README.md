@@ -38,3 +38,10 @@ node production/ssg/build-static-storefront.mjs
 - GitHub Actions の Node 22 実行でモックテスト・元モジュールのハッシュ照合・公開/管理候補の生成および構文チェックが成功。成果物: https://github.com/awaiaune/yasoyahonten/actions/runs/49207786187/artifacts/16715620663
 - 現行の公開/管理バージョンは保存版と一致し、稼働割合100%、既存バインディング43件/6件、ASSETSありを読み取り専用で照合済み。
 - 既存CloudflareトークンはR2一覧・専用バケット取得・作成に403を返した。専用の非公開バケット名 `yasoya-storefront-snapshots` をダッシュボードで作成することが次の前提。検証ログ: https://github.com/awaiaune/yasoyahonten/actions/runs/49208084865 。本番Workerとデータは未変更。バケット作成試行はCIから除去し、読み取り専用に戻した。
+
+## 2026-12-14 本番候補の稼働確認
+- ユーザーが専用R2バケットを作成後、両既存Workerの保存済みコードと実稼働モジュールをバイト単位で照合。既存のバインディング・ASSETS・設定を継承して新バージョンをアップロードし、照合後に100%へ反映。
+- 公開: `6e1f4939-ac57-4b38-a2cf-45b6f56b0add` / SHA-256 `43bf5ccef67d9be832a498db0b5bb8bd571f0b49b7ffe07eb4f044c8ad7ae25e`（43件を保持、R2と制御フラグ3件追加）。管理: `a8487d52-ce80-4ef9-a5c4-32f67b373587` / SHA-256 `cf0d0957a2da6688dbdcb4b06e77e286815747fb58ef207cda210c492deefb65`（6件保持）。旧版への復旧IDは上記記録の通り。
+- READ=1、BUILD=1。初回生成前は従来の動的配信へフォールバックし、管理者が初回更新に成功すれば一括切替される。公開ページ・canonical・疑似Googlebot UA・決済関連の公開応答・管理認証を比較し正常。購入・DB更新は未実施。実際の管理UIのログインと初回R2書込は未確認。
+- 実行結果: https://github.com/awaiaune/yasoyahonten/actions/runs/49208915696 。一回限りのデプロイトリガーは削除済み。
+- 次: 管理画面ホームの「サイトを更新」を押し、成功後に全ページの `X-Yasoya-Storefront: static-snapshot`、R2配信、商品情報とカート等を確認する。公開確認後、現行稼働版の正本と運用記録をmainに統合する。上部の未デプロイ記述は従来の計画段階の記録であり、この節が最新。
