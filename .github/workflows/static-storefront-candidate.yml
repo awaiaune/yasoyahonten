@@ -33,3 +33,60 @@ jobs:
             production/ssg/README.md
           if-no-files-found: error
           retention-days: 14
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current Cloudflare configuration (no changes)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          account=os.environ.get('CF_ACCOUNT_ID')
+          token=os.environ.get('CF_API_TOKEN')
+          if not account or not token:
+              raise SystemExit('Cloudflare credentials not available to this workflow')
+          root='https://api.cloudflare.com/client/v4/accounts/'+account
+          def get(path):
+              try:
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      obj=json.load(r)
+                  if not obj.get('success'): raise RuntimeError('API rejected read')
+                  return obj['result']
+              except urllib.error.HTTPError as e:
+                  print('READ BLOCKED',path,e.code)
+                  return None
+          expected={'yasoya-honten-payments':'e4b7c071-9636-4101-bda5-018f58938a70','yasoya-honten-admin':'d181d5ab-36ea-44aa-9e26-502fbcccd3cb'}
+          for name, baseline in expected.items():
+              base='/workers/scripts/'+name
+              dep=get(base+'/deployments')
+              if not dep: raise SystemExit('Cannot verify active deployment: '+name)
+              ds=dep if isinstance(dep,list) else dep.get('deployments',[])
+              if not ds: raise SystemExit('No deployments: '+name)
+              versions=ds[0].get('versions',[])
+              print(name,'active',json.dumps(versions))
+              if len(versions)!=1 or versions[0].get('version_id')!=baseline or versions[0].get('percentage')!=100:
+                  raise SystemExit('Active version differs from saved baseline; do not deploy')
+              settings=get(base+'/settings')
+              if settings is None: raise SystemExit('Settings unavailable')
+              bindings=settings.get('bindings',[])
+              print(name,'binding count',len(bindings),'binding names/types',json.dumps(sorted([(b.get('name'),b.get('type')) for b in bindings],key=lambda x:str(x[0]))))
+              print(name,'settings keys',sorted(settings.keys()),'compatibility',settings.get('compatibility_date'),settings.get('compatibility_flags'))
+              ver=get(base+'/versions/'+baseline)
+              if ver is None: raise SystemExit('Version metadata unavailable')
+              print(name,'version metadata keys',sorted(ver.keys()),'resources keys',sorted(ver.get('resources',{}).keys()))
+              latest=get(base+'/versions')
+              if latest:
+                  items=latest if isinstance(latest,list) else latest.get('items',latest.get('versions',[]))
+                  print(name,'latest version id',items[0].get('id') if items else 'unknown')
+          buckets=get('/r2/buckets')
+          if buckets is not None:
+              items=buckets if isinstance(buckets,list) else buckets.get('buckets',[])
+              print('Snapshot bucket exists:',any(b.get('name')=='yasoya-storefront-snapshots' for b in items))
+          else:
+              print('R2 bucket listing unavailable; configuration requires dashboard access or suitable token')
+          print('Read-only preflight finished; no Cloudflare changes made')
+          PY
