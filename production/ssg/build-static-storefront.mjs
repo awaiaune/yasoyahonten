@@ -5,11 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // This function is embedded in the candidate Worker, without Node dependencies.
-function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
+function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdmin) {
   const KEY = 'public-storefront/v1.json';
-  const MAX_AGE = 15 * 60 * 1000;
   const MAX_BYTES = 8 * 1024 * 1024;
-  const CRON = '*/5 * * * *';
+  const PUBLISH_PATH = '/api/admin/storefront/static-publication';
   const legal = ['/project.html','/contact.html','/tokushoho.html','/privacy-policy.html'];
   const aliases = new Map([['/index.html','/'],['/products.html','/products'],['/products/','/products'],
     ['/products/lemonbalm','/products/lemonbalm10.html'],['/products/lemonbalm.html','/products/lemonbalm10.html'],['/products/lemonbalm/','/products/lemonbalm10.html'],
@@ -94,14 +93,19 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
     const finalSitemap = await get('/sitemap.xml');
     if (finalSitemap.status !== 200 || await finalSitemap.text() !== entries['/sitemap.xml'].body)
       throw Error('Sitemap changed during generation');
+    const existing = await bucket.get(KEY);
+    if (existing && existing.size <= MAX_BYTES) {
+      const old = await existing.json();
+      if (old.schema === 1 && old.origin === origin && JSON.stringify(old.entries) === JSON.stringify(entries)) return {paths:Object.keys(entries),builtAt:old.builtAt,unchanged:true};
+    }
     const snapshot = {schema:1,origin,builtAt:Date.now(),entries};
     const payload = JSON.stringify(snapshot);
     if (new TextEncoder().encode(payload).length > MAX_BYTES) throw Error('Snapshot too large');
     // One atomic R2 object: no mixture of releases. Compare-and-swap prevents older concurrent writes.
     const put = await bucket.put(KEY,payload,{httpMetadata:{contentType:'application/json'},
       onlyIf:prior ? {etagMatches:prior.etag} : {etagDoesNotMatch:'*'}});
-    if (!put) throw Error('Concurrent snapshot publication; retry on next cron');
-    return Object.keys(entries);
+    if (!put) throw Error('Concurrent snapshot publication; retry the publish button');
+    return {paths:Object.keys(entries),builtAt:snapshot.builtAt,unchanged:false};
   }
   async function serve(request, env) {
     if (env.STOREFRONT_STATIC_READ !== '1' || !env.STOREFRONT_SNAPSHOTS || env.PRODUCTION_STOREFRONT_ENABLED !== '1') return null;
@@ -116,7 +120,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
     if (!obj || obj.size > MAX_BYTES) return null;
     const snap = await obj.json();
     if (snap.schema !== 1 || snap.origin !== url.origin || !Number.isFinite(snap.builtAt) ||
-        Date.now()-snap.builtAt > MAX_AGE || snap.builtAt > Date.now()+60000 || !snap.entries) return null;
+        snap.builtAt > Date.now()+60000 || !snap.entries) return null;
     let entry = Object.hasOwn(snap.entries,url.pathname) ? snap.entries[url.pathname] : null;
     if (!entry && alias && Object.hasOwn(snap.entries,alias)) entry={status:301,headers:{location:alias},body:''};
     if (!entry || ![200,301,302,307,308].includes(entry.status)) return null;
@@ -129,6 +133,16 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
   }
   return {
     async fetch(request,env,ctx) {
+      const url = new URL(request.url);
+      if (url.pathname === PUBLISH_PATH) {
+        const json = (body,status=200) => new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-robots-tag':'noindex'}});
+        if (url.origin !== env.PRODUCTION_ADMIN_ORIGIN) return json({error:{message:'Not found'}},404);
+        if (request.method !== 'POST') return json({error:{message:'Method not allowed'}},405);
+        try { identity(env); await authorizeAdmin(request,env); } catch { return json({error:{message:'管理者認証が必要です。'}},403); }
+        if (env.STOREFRONT_STATIC_BUILD !== '1') return json({error:{message:'サイト更新機能が無効です。'}},503);
+        try { return json({ok:true,...await build(env,ctx)}); }
+        catch(error) { console.warn('Static publication failed',String(error)); return json({error:{message:'サイト更新に失敗しました。前回の公開版を保持しています。もう一度サイト更新を実行してください。'}},503); }
+      }
       try {
         const response = await serve(request,env);
         if (response) return response;
@@ -136,10 +150,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
       return dynamic.fetch(request,env,ctx);
     },
     async scheduled(event,env,ctx) {
-      if (event.cron === CRON && env.STOREFRONT_STATIC_BUILD === '1') {
-        const paths = await build(env,ctx);
-        console.log('Static storefront published',JSON.stringify(paths));
-      } else if (dynamic.scheduled) await dynamic.scheduled(event,env,ctx);
+      if (dynamic.scheduled) await dynamic.scheduled(event,env,ctx);
     }
   };
 }
@@ -155,7 +166,7 @@ async function compile() {
   // Preserve the exact current dynamic handler, all bindings, assets and the DO export.
   const wrapper = '\n'+staticStorefrontRuntime.toString()+
     '\nconst staticStorefront = staticStorefrontRuntime(storefront_worker_default, productionIdentity, async env => {'+
-    ' await productionDatabase(env); const store = new Store(env); return JSON.stringify([await store.publicProducts(), await featuredProducts(store)]); });\n'+
+    ' await productionDatabase(env); const store = new Store(env); return JSON.stringify([await store.publicProducts(), await featuredProducts(store)]); }, async (request,env) => { await assertProductionAdmin(request,env); productionGrant(env,"draft"); });\n'+
     'export { PurchaseCoordinator, staticStorefront as default };\n';
   // Only ordinary public file assets skip the DB identity query; APIs, checkout and HTML retain their original gates.
   const assetsAnchor = '      await productionDatabase(env);\n      response = await seoResource(request, env) || await renderV53(request, env);';
@@ -173,17 +184,22 @@ async function test() {
   const origin='https://example.test';
   const sitemap='<urlset><url><loc>'+origin+'/</loc></url><url><loc>'+origin+'/products</loc></url><url><loc>'+origin+'/products/lemonbalm10.html</loc></url></urlset>';
   const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+'</body></html>';
-  let stored=null, dynamicCalls=0, fail=false, version='1';
-  const bucket={async head(){return stored&&{etag:'current'}}, async put(key,payload){stored=payload;return {etag:'current'}}, async get(){return stored&&{size:stored.length,json:async()=>JSON.parse(stored)}}};
+  let stored=null, dynamicCalls=0, writes=0, fail=false, version='1';
+  const bucket={async head(){return stored&&{etag:'current'}}, async put(key,payload){stored=payload;writes++;return {etag:'current'}}, async get(){return stored&&{size:stored.length,json:async()=>JSON.parse(stored)}}};
   const dynamic={async fetch(req){dynamicCalls++;const p=new URL(req.url).pathname;
     if(fail&&p==='/products')return new Response('failure',{status:503});
     if(p==='/sitemap.xml')return new Response(sitemap,{headers:{'content-type':'application/xml'}});
     if(p==='/robots.txt')return new Response('User-agent: *\nSitemap: '+origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain'}});
     return new Response(html(p),{headers:{'content-type':'text/html'}});
   }};
-  const worker=staticStorefrontRuntime(dynamic,()=>{},async()=>version);
-  const env={SITE_URL:origin,STOREFRONT_STATIC_BUILD:'1',STOREFRONT_STATIC_READ:'1',PRODUCTION_STOREFRONT_ENABLED:'1',STOREFRONT_SNAPSHOTS:bucket};
-  await worker.scheduled({cron:'*/5 * * * *'},env,{});
+  const worker=staticStorefrontRuntime(dynamic,()=>{},async()=>version,async req=>{if(req.headers.get('x-test-admin')!=='yes')throw Error('denied');});
+  const env={PRODUCTION_ADMIN_ORIGIN:'https://admin.example.test',SITE_URL:origin,STOREFRONT_STATIC_BUILD:'1',STOREFRONT_STATIC_READ:'1',PRODUCTION_STOREFRONT_ENABLED:'1',STOREFRONT_SNAPSHOTS:bucket};
+  const publish = (host=env.PRODUCTION_ADMIN_ORIGIN,authorized=true) => worker.fetch(new Request(host+'/api/admin/storefront/static-publication',{method:'POST',headers:authorized?{'x-test-admin':'yes'}:{}}),env,{});
+  assert.equal((await publish(origin)).status,404);
+  assert.equal((await publish(env.PRODUCTION_ADMIN_ORIGIN,false)).status,403);
+  await worker.scheduled({cron:'*/5 * * * *'},env,{});assert.equal(writes,0);
+  assert.equal((await publish()).status,200);assert.equal(writes,1);
+  assert.equal((await publish()).status,200);assert.equal(writes,1);
   const before=dynamicCalls;
   for(const p of ['/','/products','/products/lemonbalm10.html','/robots.txt','/sitemap.xml','/project.html','/contact.html','/tokushoho.html','/privacy-policy.html']) {
     const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.status,200);assert.equal(r.headers.get('x-yasoya-storefront'),'static-snapshot');
@@ -192,9 +208,9 @@ async function test() {
   const head=await worker.fetch(new Request(origin+'/',{method:'HEAD'}),env,{});assert.equal(await head.text(),'');
   const alias=await worker.fetch(new Request(origin+'/products.html?utm_source=test'),env,{});assert.equal(alias.status,301);assert.equal(alias.headers.get('location'),origin+'/products?utm_source=test');
   for(const p of ['/api/catalog','/checkout','/admin/','/products/new.html','/?preview=1']) {const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.headers.get('x-yasoya-storefront'),null);}
-  const old=stored;fail=true;await assert.rejects(worker.scheduled({cron:'*/5 * * * *'},env,{}));assert.equal(stored,old);
+  const old=stored;fail=true;assert.equal((await publish()).status,503);assert.equal(stored,old);
   fail=false;const stale=JSON.parse(stored);stale.builtAt=0;stored=JSON.stringify(stale);
-  assert.equal((await worker.fetch(new Request(origin+'/'),env,{})).headers.get('x-yasoya-storefront'),null);
+  assert.equal((await worker.fetch(new Request(origin+'/'),env,{})).headers.get('x-yasoya-storefront'),'static-snapshot');
   env.STOREFRONT_STATIC_READ='0';stored=old;
   assert.equal((await worker.fetch(new Request(origin+'/'),env,{})).headers.get('x-yasoya-storefront'),null);
   console.log('Static storefront mock tests passed');
