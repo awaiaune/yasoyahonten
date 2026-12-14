@@ -1,0 +1,35 @@
+name: Static storefront candidate
+on:
+  push:
+    branches: [work/static-storefront-20261214]
+    paths:
+      - 'production/**'
+      - '.github/workflows/static-storefront-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test and build both Worker candidates
+        run: node production/ssg/build-static-storefront.mjs
+      - name: Record candidate checksums
+        run: |
+          cd production
+          sha256sum storefront-worker.static-candidate.mjs admin-worker.static-candidate.mjs > static-candidate.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-storefront-candidates
+          path: |
+            production/storefront-worker.static-candidate.mjs
+            production/admin-worker.static-candidate.mjs
+            production/static-candidate.sha256
+            production/ssg/README.md
+          if-no-files-found: error
+          retention-days: 14
