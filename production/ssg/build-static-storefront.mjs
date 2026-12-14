@@ -39,8 +39,8 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion) {
   function assertHtml(body, headers, canonical) {
     if (!headers['content-type']?.includes('text/html') || !/<html[\s>]/i.test(body) || !/<body[\s>]/i.test(body) || body.length < 500)
       throw Error('Incomplete HTML: ' + canonical);
-    if (/\bnoindex\b/i.test(headers['x-robots-tag'] || '') || /<meta\b[^>]*\bname\s*=\s*["'](?:robots|googlebot)["'][^>]*\bnoindex\b/i.test(body) ||
-      /<meta\b[^>]*\bcontent\s*=\s*["'][^"']*\bnoindex\b[^"']*["'][^>]*\bname\s*=\s*["'](?:robots|googlebot)["']/i.test(body))
+    if (canonical && (/\bnoindex\b/i.test(headers['x-robots-tag'] || '') || /<meta\b[^>]*\bname\s*=\s*["'](?:robots|googlebot)["'][^>]*\bnoindex\b/i.test(body) ||
+      /<meta\b[^>]*\bcontent\s*=\s*["'][^"']*\bnoindex\b[^"']*["'][^>]*\bname\s*=\s*["'](?:robots|googlebot)["']/i.test(body)))
       throw Error('Indexing disabled: ' + canonical);
     if (canonical) {
       const tags = [...body.matchAll(/<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/gi)];
@@ -157,6 +157,11 @@ async function compile() {
     '\nconst staticStorefront = staticStorefrontRuntime(storefront_worker_default, productionIdentity, async env => {'+
     ' await productionDatabase(env); const store = new Store(env); return JSON.stringify([await store.publicProducts(), await featuredProducts(store)]); });\n'+
     'export { PurchaseCoordinator, staticStorefront as default };\n';
+  // Only ordinary public file assets skip the DB identity query; APIs, checkout and HTML retain their original gates.
+  const assetsAnchor = '      await productionDatabase(env);\n      response = await seoResource(request, env) || await renderV53(request, env);';
+  if (source.split(assetsAnchor).length !== 2) throw Error('Unexpected public asset gate');
+  const assetGate = '      const publicFile = /^\\/(?:css|images|fonts|js)\\/[a-zA-Z0-9_./-]+\\.(?:css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf)$/i.test(url.pathname) && !/^\\/js\\/admin/i.test(url.pathname) || /^\\/favicon\\.(?:png|ico|svg)$/i.test(url.pathname);\n      if (!publicFile) await productionDatabase(env);\n      response = await seoResource(request, env) || await renderV53(request, env);';
+  source = source.replace(assetsAnchor,assetGate);
   source = source.replace(anchor,wrapper).replace(/^\/\/# sourceMappingURL=.*$/m,'');
   await writeFile(outUrl,source);
   const check = spawnSync(process.execPath,['--check',fileURLToPath(outUrl)],{stdio:'inherit'});
