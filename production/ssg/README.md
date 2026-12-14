@@ -33,3 +33,8 @@ node production/ssg/build-static-storefront.mjs
 
 ## 現時点
 このブランチは改修候補。Cloudflare直接権限および本番ASSETS全体の取得手段がこの実行環境にないため、実際のバージョンアップロード、R2バインド、管理UIの反映、実機検証、公開切替は未実施。
+
+## 2026-12-14 本番反映準備結果
+- GitHub Actions の Node 22 実行でモックテスト・元モジュールのハッシュ照合・公開/管理候補の生成および構文チェックが成功。成果物: https://github.com/awaiaune/yasoyahonten/actions/runs/49207786187/artifacts/16715620663
+- 現行の公開/管理バージョンは保存版と一致し、稼働割合100%、既存バインディング43件/6件、ASSETSありを読み取り専用で照合済み。
+- 既存CloudflareトークンはR2一覧・専用バケット取得・作成に403を返した。専用の非公開バケット名 `yasoya-storefront-snapshots` をダッシュボードで作成することが次の前提。検証ログ: https://github.com/awaiaune/yasoyahonten/actions/runs/49208084865 。本番Workerとデータは未変更。バケット作成試行はCIから除去し、読み取り専用に戻した。
