@@ -118,7 +118,7 @@ jobs:
                   d=dict(a)
                   if t=='script' and d.get('src'):self.src.append(d['src'])
           def read(p):
-              with urllib.request.urlopen(root+p,timeout=15) as r:return r.read().decode()
+              with urllib.request.urlopen(urllib.request.Request(root+p,headers={'User-Agent':'Mozilla/5.0 YasoyaStaticCheck'}),timeout=15) as r:return r.read().decode()
           for p in ['/', '/products','/products/lemonbalm10.html','/checkout']:
               x=Scripts();x.feed(read(p));print('SCRIPTS',p,x.src)
           for p in ['/js/managed-product.js','/js/managed-storefront.js','/js/cart.js','/js/inventory.js','/js/checkout.js']:
