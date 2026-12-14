@@ -33,19 +33,6 @@ jobs:
             production/ssg/README.md
           if-no-files-found: error
           retention-days: 14
-      - name: One-time guarded production candidate activation
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Release static storefront candidates using owner-created R2 bucket'
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python3 production/ssg/release-static.py
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push' && github.event.head_commit.message == 'Release static storefront candidates using owner-created R2 bucket'
-        with:
-          name: static-production-release-receipt
-          path: report/static-release.json
-          if-no-files-found: warn
-          retention-days: 14
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -72,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'e4b7c071-9636-4101-bda5-018f58938a70','yasoya-honten-admin':'d181d5ab-36ea-44aa-9e26-502fbcccd3cb'}
+          expected={'yasoya-honten-payments':'6e1f4939-ac57-4b38-a2cf-45b6f56b0add','yasoya-honten-admin':'a8487d52-ce80-4ef9-a5c4-32f67b373587'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
