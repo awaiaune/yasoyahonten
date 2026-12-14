@@ -192,6 +192,13 @@ async function compile() {
     '\n  const siteStatus=document.createElement("p");siteStatus.id="staticSiteMessage";siteStatus.className="message";siteStatus.setAttribute("role","status");siteStatus.textContent="公開済みの商品情報で全ページを更新します。下書きは公開しません。";'+
     '\n  $("reloadHome").after(siteUpdate,siteStatus);'+
     '\n  siteUpdate.onclick=()=>work(async()=>{const r=await write("/api/admin/storefront/static-publication",{});if(!r.ok)throw Error("サイト更新を確認できません。");const t=r.unchanged?"変更なし：現在の公開版を維持しました。":"サイト全体を更新しました（"+r.paths.length+"ページ）。";message("staticSiteMessage",t);notify(t);},"staticSiteMessage");');
+  // Keep the home screen minimal. Remove only the exact unwanted heading; keep keyboard navigation functional.
+  const focusAnchor = "$(panel).querySelector('h1').focus({preventScroll:true});";
+  if(body.split(focusAnchor).length!==2)throw Error('Unexpected panel focus baseline');
+  body=body.replace(focusAnchor,"($(panel).querySelector('h1')||$(panel).querySelector('button'))?.focus({preventScroll:true});");
+  const homeAnchor = "  $('reloadHome').onclick = () => work(home);";
+  body=body.replace(homeAnchor,homeAnchor+'\n  for(const heading of $("homePanel").querySelectorAll("h1,h2,h3"))if(heading.textContent.trim()==="今日のお店")heading.remove();');
+  body=body.replace('siteStatus.textContent="公開済みの商品情報で全ページを更新します。下書きは公開しません。";','');
   ui['/js/admin-management.js'].body=body;
   admin=admin.replace(uiLine,()=> 'const YASOYA_UI_20261123='+JSON.stringify(ui)+';').replace(/^\/\/# sourceMappingURL=.*$/m,'');
   await writeFile(adminOut,admin);
