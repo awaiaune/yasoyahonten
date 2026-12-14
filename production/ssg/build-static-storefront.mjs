@@ -178,6 +178,29 @@ async function compile() {
   const check = spawnSync(process.execPath,['--check',fileURLToPath(outUrl)],{stdio:'inherit'});
   if (check.status !== 0) throw Error('Worker syntax check failed');
   console.log('Candidate built:',fileURLToPath(outUrl));
+  const adminUrl = new URL('../admin-worker.js',import.meta.url);
+  const adminOut = new URL('../admin-worker.static-candidate.mjs',import.meta.url);
+  let admin = await readFile(adminUrl,'utf8');
+  const uiLine = admin.split('\n').find(line=>line.startsWith('const YASOYA_UI_20261123='));
+  if (!uiLine) throw Error('Admin UI baseline missing');
+  const ui = JSON.parse(uiLine.slice('const YASOYA_UI_20261123='.length).replace(/;$/,''));
+  let body = ui['/js/admin-management.js'].body;
+  const uiAnchor = "  $('reloadHome').onclick = () => work(home);";
+  if (body.split(uiAnchor).length !== 2) throw Error('Unexpected admin UI baseline');
+  body = body.replace(uiAnchor,uiAnchor+
+    '\n  const siteUpdate=document.createElement("button");siteUpdate.type="button";siteUpdate.id="publishStaticSite";siteUpdate.className="secondary";siteUpdate.textContent="サイトを更新";'+
+    '\n  const siteStatus=document.createElement("p");siteStatus.id="staticSiteMessage";siteStatus.className="message";siteStatus.setAttribute("role","status");siteStatus.textContent="公開済みの商品情報で全ページを更新します。下書きは公開しません。";'+
+    '\n  $("reloadHome").after(siteUpdate,siteStatus);'+
+    '\n  siteUpdate.onclick=()=>work(async()=>{const r=await write("/api/admin/storefront/static-publication",{});if(!r.ok)throw Error("サイト更新を確認できません。");const t=r.unchanged?"変更なし：現在の公開版を維持しました。":"サイト全体を更新しました（"+r.paths.length+"ページ）。";message("staticSiteMessage",t);notify(t);},"staticSiteMessage");');
+  ui['/js/admin-management.js'].body=body;
+  admin=admin.replace(uiLine,()=> 'const YASOYA_UI_20261123='+JSON.stringify(ui)+';').replace(/^\/\/# sourceMappingURL=.*$/m,'');
+  await writeFile(adminOut,admin);
+  const adminCheck=spawnSync(process.execPath,['--check',fileURLToPath(adminOut)],{stdio:'inherit'});
+  if(adminCheck.status!==0)throw Error('Admin candidate syntax check failed');
+  const uiCheck=spawnSync(process.execPath,['--check','-'],{input:body,encoding:'utf8'});
+  if(uiCheck.status!==0)throw Error('Admin UI syntax check failed: '+uiCheck.stderr);
+  console.log('Admin candidate built:',fileURLToPath(adminOut));
+
 }
 
 async function test() {
