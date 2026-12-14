@@ -33,19 +33,6 @@ jobs:
             production/ssg/README.md
           if-no-files-found: error
           retention-days: 14
-      - name: One-time admin heading removal
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Deploy minimal admin heading removal'
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python3 production/ssg/release-admin-cleanup.py
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push' && github.event.head_commit.message == 'Deploy minimal admin heading removal'
-        with:
-          name: admin-ui-cleanup-receipt
-          path: report/static-release.json
-          if-no-files-found: warn
-          retention-days: 14
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -72,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'6e1f4939-ac57-4b38-a2cf-45b6f56b0add','yasoya-honten-admin':'a8487d52-ce80-4ef9-a5c4-32f67b373587'}
+          expected={'yasoya-honten-payments':'6e1f4939-ac57-4b38-a2cf-45b6f56b0add','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
