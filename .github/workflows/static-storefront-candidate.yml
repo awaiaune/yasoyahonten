@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify configuration and prepare dedicated R2 bucket
+      - name: Read current Cloudflare configuration (no changes)
         env:
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -89,25 +89,4 @@ jobs:
           else:
               print('R2 bucket listing unavailable; configuration requires dashboard access or suitable token')
           print('Read-only preflight finished; no Cloudflare changes made')
-          # This one specifically authorized, dedicated bucket is the only resource
-          # this step may create. Do not upload or activate Worker versions here.
-          name='yasoya-storefront-snapshots'
-          existing=get('/r2/buckets/'+name)
-          if existing is not None:
-              if existing.get('name')!=name:
-                  raise SystemExit('Unexpected bucket response')
-              print('Dedicated snapshot bucket verified')
-          else:
-              req=urllib.request.Request(root+'/r2/buckets',method='POST',
-                  data=json.dumps({'name':name}).encode(),
-                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
-              try:
-                  with urllib.request.urlopen(req,timeout=20) as r:
-                      obj=json.load(r)
-                  if not obj.get('success') or obj.get('result',{}).get('name')!=name:
-                      raise SystemExit('Bucket creation could not be verified; do not deploy')
-                  print('Dedicated snapshot bucket created:',name)
-              except urllib.error.HTTPError as e:
-                  print('BUCKET CREATION BLOCKED',e.code)
-                  raise SystemExit('Create dedicated R2 bucket in dashboard; no Worker changes')
           PY
