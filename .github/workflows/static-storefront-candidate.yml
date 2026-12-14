@@ -82,6 +82,11 @@ jobs:
               if latest:
                   items=latest if isinstance(latest,list) else latest.get('items',latest.get('versions',[]))
                   print(name,'latest version id',items[0].get('id') if items else 'unknown')
+          for name in expected:
+              schedules=get('/workers/scripts/'+name+'/schedules')
+              if schedules is not None:
+                  items=schedules if isinstance(schedules,list) else schedules.get('schedules',[])
+                  print('CRON',name,[v.get('cron') for v in items])
           buckets=get('/r2/buckets')
           if buckets is not None:
               items=buckets if isinstance(buckets,list) else buckets.get('buckets',[])
@@ -97,3 +102,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify static public pages and all linked local resources
         run: python3 production/ssg/verify-public.py
+  inventory-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect live browser inventory refresh code (read only)
+        run: |
+          python3 - <<'PY'
+          import urllib.request,re
+          from html.parser import HTMLParser
+          root='https://yasoyahonten.awaiaune.com'
+          class Scripts(HTMLParser):
+              def __init__(self):super().__init__();self.src=[]
+              def handle_starttag(self,t,a):
+                  d=dict(a)
+                  if t=='script' and d.get('src'):self.src.append(d['src'])
+          def read(p):
+              with urllib.request.urlopen(root+p,timeout=15) as r:return r.read().decode()
+          for p in ['/', '/products','/products/lemonbalm10.html','/checkout']:
+              x=Scripts();x.feed(read(p));print('SCRIPTS',p,x.src)
+          for p in ['/js/managed-product.js','/js/managed-storefront.js','/js/cart.js','/js/inventory.js','/js/checkout.js']:
+              try:s=read(p)
+              except Exception as e:print('UNAVAILABLE',p,str(e));continue
+              print('SCRIPT',p,'bytes',len(s))
+              for m in re.finditer(r'/api/inventory|/api/quote|setInterval\s*\(|1800000|3600000|30\s*\*\s*60|60\s*\*\s*60|visibilitychange|inventoryCache|stockCache',s,re.I):
+                  print(s[max(0,m.start()-150):m.end()+220].replace('\n',' ')[:420])
+          PY
