@@ -97,7 +97,7 @@ def prepare(name,baseline,module,count,add):
         assert n and d is not None
         parts.append((n,d,p.get_content_type(),p.get_filename() or n))
     base=pathlib.Path('production',module).read_bytes()
-    matches=[p for p in parts if sha(p[1])=='43bf5ccef67d9be832a498db0b5bb8bd571f0b49b7ffe07eb4f044c8ad7ae25e']
+    matches=[p for p in parts if sha(p[1])=='9fdfc71c9b72c1eb6357e89b04ed8b7849a0cc7a9a8abfb7da96e187c1985d0c']
     assert len(matches)==1,'Saved module does not match live bytes: '+name
     base=matches[0][1]
     main=matches[0][0]
@@ -135,7 +135,7 @@ def prepare(name,baseline,module,count,add):
 
 # Public Worker only. No admin change, no database or snapshot write.
 name='yasoya-honten-payments'
-baseline='6e1f4939-ac57-4b38-a2cf-45b6f56b0add'
+baseline='6503fd54-a0a0-4050-9ee0-8567971c8a64'
 admin_baseline='1e552f3d-59a0-40d5-9dd5-5f77eae91acb'
 assert active(name)==baseline and active('yasoya-honten-admin')==admin_baseline
 mainpages=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -161,6 +161,8 @@ try:
                 if p=='/project.html':
                     assert '愛知県の古民家での暮らし' in ''.join(html(r).text)
                     assert '土を耕さず' in ''.join(html(r).text)
+                    assert '収穫した葉は自然乾燥させ、選別してお届けしています。' in ''.join(html(r).text)
+                    assert '収穫した葉は時間をかけて' not in ''.join(html(r).text)
                 else:assert html(r).text==html(before[p]).text
                 for alias in [p[:-5],p[:-5]+'/',p+'/']:
                     for method in ['GET','HEAD']:
