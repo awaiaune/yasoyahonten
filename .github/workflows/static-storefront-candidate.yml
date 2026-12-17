@@ -59,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'f53bcf4e-f1f6-4a71-86f1-aa7b15e100ba','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
+          expected={'yasoya-honten-payments':'3573933d-e6da-4936-a1d9-62726708c10f','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
@@ -131,7 +131,7 @@ jobs:
 
 
   release-seo-once:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release verified homepage trust introduction' }}
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release approved Nishio city origin' }}
     needs: [build, preflight, seo, inventory-readonly]
     runs-on: ubuntu-latest
     timeout-minutes: 10
