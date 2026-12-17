@@ -10,6 +10,20 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
   const MAX_BYTES = 8 * 1024 * 1024;
   const PUBLISH_PATH = '/api/admin/storefront/static-publication';
   const legal = ['/project.html','/contact.html','/tokushoho.html','/privacy-policy.html'];
+  // Existing navigation uses these .html URLs. Keep them; normalize alternatives.
+  const infoAliases = new Map(legal.flatMap(p => [[p.slice(0,-5),p],[p.slice(0,-5)+'/',p],[p+'/',p]]));
+  async function infoCanonical(request, response, origin) {
+    const u = new URL(request.url);
+    if (u.origin !== origin || !legal.includes(u.pathname) || response.status !== 200 ||
+        !response.headers.get('content-type')?.includes('text/html') || request.method === 'HEAD') return response;
+    const body = await response.text();
+    const canonical = '<link rel="canonical" href="'+origin+u.pathname+'">';
+    const stripped = body.replace(/<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/gi,'');
+    const updated = stripped.replace(/<\/head\s*>/i,canonical+'\n$&');
+    const h = new Headers(response.headers);
+    for (const k of ['content-length','content-encoding','etag','last-modified']) h.delete(k);
+    return new Response(updated,{status:response.status,headers:h});
+  }
   const aliases = new Map([['/index.html','/'],['/products.html','/products'],['/products/','/products'],
     ['/products/lemonbalm','/products/lemonbalm10.html'],['/products/lemonbalm.html','/products/lemonbalm10.html'],['/products/lemonbalm/','/products/lemonbalm10.html'],
     ['/products/yomogi','/products/yomogi10.html'],['/products/yomogi.html','/products/yomogi10.html'],['/products/yomogi/','/products/yomogi10.html']]);
@@ -21,7 +35,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     const paths = locs.map(loc => {
       const u = new URL(loc);
       if (u.origin !== origin || u.search || u.hash ||
-          !(u.pathname === '/' || u.pathname === '/products' || isProduct(u.pathname))) throw Error('Unexpected sitemap URL: ' + loc);
+          !(u.pathname === '/' || u.pathname === '/products' || u.pathname === '/project.html' || isProduct(u.pathname))) throw Error('Unexpected sitemap URL: ' + loc);
       return u.pathname;
     });
     if (!paths.includes('/') || !paths.includes('/products') || new Set(paths).size !== paths.length || paths.length > 100)
@@ -59,7 +73,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     async function capture(p, canonical, depth = 0) {
       if (depth > 4 || !allowedPath(p)) throw Error('Unexpected redirect: ' + p);
       if (Object.hasOwn(entries,p)) return;
-      const response = await get(p);
+      const response = await infoCanonical(new Request(origin+p),await get(p),origin);
       const headers = publicHeaders(response);
       if ([301,302,307,308].includes(response.status)) {
         if (canonical) throw Error('Canonical URL redirected: ' + p);
@@ -84,11 +98,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     const paths = sitemapPaths(entries['/sitemap.xml'].body,origin);
     await capture('/robots.txt',null);
     for (const p of paths) await capture(p,origin+p);
-    for (const p of legal) await capture(p,null);
-    // Capture extensionless variants only when explicitly linked by the canonical HTML.
-    for (const p of legal.map(p=>p.slice(0,-5))) {
-      if (Object.values(entries).some(e=>e.body.includes('href="'+p+'"') || e.body.includes("href='"+p+"'"))) await capture(p,null);
-    }
+    for (const p of legal) await capture(p,origin+p);
     if (initial !== await catalogVersion(env)) throw Error('Catalog changed during generation; keep previous release');
     const finalSitemap = await get('/sitemap.xml');
     if (finalSitemap.status !== 200 || await finalSitemap.text() !== entries['/sitemap.xml'].body)
@@ -143,11 +153,16 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
         try { return json({ok:true,...await build(env,ctx)}); }
         catch(error) { console.warn('Static publication failed',String(error)); return json({error:{message:'サイト更新に失敗しました。前回の公開版を保持しています。もう一度サイト更新を実行してください。'}},503); }
       }
+      const siteOrigin = new URL(env.SITE_URL).origin;
+      if (url.origin === siteOrigin && ['GET','HEAD'].includes(request.method) && infoAliases.has(url.pathname)) {
+        identity(env);
+        return new Response(null,{status:301,headers:{location:new URL(infoAliases.get(url.pathname)+url.search,siteOrigin).href,'cache-control':'no-store'}});
+      }
       try {
         const response = await serve(request,env);
-        if (response) return response;
+        if (response) return await infoCanonical(request,response,siteOrigin);
       } catch(error) { console.warn('Static storefront read failed',String(error)); }
-      return dynamic.fetch(request,env,ctx);
+      return infoCanonical(request,await dynamic.fetch(request,env,ctx),siteOrigin);
     },
     async scheduled(event,env,ctx) {
       if (dynamic.scheduled) await dynamic.scheduled(event,env,ctx);
@@ -173,6 +188,9 @@ async function compile() {
   if (source.split(assetsAnchor).length !== 2) throw Error('Unexpected public asset gate');
   const assetGate = '      const publicFile = /^\\/(?:css|images|fonts|js)\\/[a-zA-Z0-9_./-]+\\.(?:css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf)$/i.test(url.pathname) && !/^\\/js\\/admin/i.test(url.pathname) || /^\\/favicon\\.(?:png|ico|svg)$/i.test(url.pathname);\n      if (!publicFile) await productionDatabase(env);\n      response = await seoResource(request, env) || await renderV53(request, env);';
   source = source.replace(assetsAnchor,assetGate);
+  const sitemapAnchor = 'const urls = [origin + "/", shop];';
+  if (source.split(sitemapAnchor).length !== 2) throw Error('Unexpected sitemap baseline');
+  source = source.replace(sitemapAnchor,'const urls = [origin + "/", shop, origin + "/project.html"];');
   source = source.replace(anchor,wrapper).replace(/^\/\/# sourceMappingURL=.*$/m,'');
   await writeFile(outUrl,source);
   const check = spawnSync(process.execPath,['--check',fileURLToPath(outUrl)],{stdio:'inherit'});
@@ -212,7 +230,7 @@ async function compile() {
 
 async function test() {
   const origin='https://example.test';
-  const sitemap='<urlset><url><loc>'+origin+'/</loc></url><url><loc>'+origin+'/products</loc></url><url><loc>'+origin+'/products/lemonbalm10.html</loc></url></urlset>';
+  const sitemap='<urlset><url><loc>'+origin+'/</loc></url><url><loc>'+origin+'/products</loc></url><url><loc>'+origin+'/products/lemonbalm10.html</loc></url><url><loc>'+origin+'/project.html</loc></url></urlset>';
   const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+'</body></html>';
   let stored=null, dynamicCalls=0, writes=0, fail=false, version='1';
   const bucket={async head(){return stored&&{etag:'current'}}, async put(key,payload){stored=payload;writes++;return {etag:'current'}}, async get(){return stored&&{size:stored.length,json:async()=>JSON.parse(stored)}}};
@@ -235,6 +253,17 @@ async function test() {
     const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.status,200);assert.equal(r.headers.get('x-yasoya-storefront'),'static-snapshot');
   }
   assert.equal(dynamicCalls,before);
+  for (const p of ['/project','/project/','/project.html/','/contact','/contact/','/tokushoho','/privacy-policy']) {
+    const r=await worker.fetch(new Request(origin+p+'?utm_source=test'),env,{});
+    assert.equal(r.status,301);assert.equal(r.headers.get('location'),origin+(p.replace(/\/$/,'').replace(/\.html$/,'')+'.html')+'?utm_source=test');
+  }
+  for (const p of ['/project.html','/contact.html','/tokushoho.html','/privacy-policy.html']) {
+    const r=await worker.fetch(new Request(origin+p),env,{});
+    const body=await r.text();
+    assert.equal([...body.matchAll(/rel="canonical"/g)].length,1);
+    assert.ok(body.includes('href="'+origin+p+'"'));
+  }
+  assert.ok((await (await worker.fetch(new Request(origin+'/sitemap.xml'),env,{})).text()).includes(origin+'/project.html'));
   const head=await worker.fetch(new Request(origin+'/',{method:'HEAD'}),env,{});assert.equal(await head.text(),'');
   const alias=await worker.fetch(new Request(origin+'/products.html?utm_source=test'),env,{});assert.equal(alias.status,301);assert.equal(alias.headers.get('location'),origin+'/products?utm_source=test');
   for(const p of ['/api/catalog','/checkout','/admin/','/products/new.html','/?preview=1']) {const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.headers.get('x-yasoya-storefront'),null);}
