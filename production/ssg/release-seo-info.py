@@ -97,7 +97,7 @@ def prepare(name,baseline,module,count,add):
         assert n and d is not None
         parts.append((n,d,p.get_content_type(),p.get_filename() or n))
     base=pathlib.Path('production',module).read_bytes()
-    matches=[p for p in parts if sha(p[1])=='9fdfc71c9b72c1eb6357e89b04ed8b7849a0cc7a9a8abfb7da96e187c1985d0c']
+    matches=[p for p in parts if sha(p[1])=='57c3b16cf862f18a3c9586c4daec533f02fe183a75f49ee3bfcc017a4b33afac']
     assert len(matches)==1,'Saved module does not match live bytes: '+name
     base=matches[0][1]
     main=matches[0][0]
@@ -135,7 +135,7 @@ def prepare(name,baseline,module,count,add):
 
 # Public Worker only. No admin change, no database or snapshot write.
 name='yasoya-honten-payments'
-baseline='6503fd54-a0a0-4050-9ee0-8567971c8a64'
+baseline='f53bcf4e-f1f6-4a71-86f1-aa7b15e100ba'
 admin_baseline='1e552f3d-59a0-40d5-9dd5-5f77eae91acb'
 assert active(name)==baseline and active('yasoya-honten-admin')==admin_baseline
 mainpages=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -153,8 +153,15 @@ try:
     activate(name,vid)
     for attempt in range(6):
         try:
-            for p in mainpages+['/robots.txt','/checkout.html','/products/goldenrod.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/home-bundle.css']:
+            for p in mainpages[1:]+['/robots.txt','/checkout.html','/products/goldenrod.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/home-bundle.css']:
                 same(p,before[p],public(p))
+            home=public('/')
+            indexable('/',home)
+            old_copy='八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'
+            new_copy='愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
+            assert ''.join(html(home).text)==''.join(html(before['/']).text).replace(old_copy,new_copy)
+            assert new_copy in ''.join(html(home).text)
+            assert public('/',ua='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)')['body']==home['body']
             for p in infos:
                 r=public(p);indexable(p,r)
                 assert html(r).canonical==[origin+p]
@@ -185,7 +192,7 @@ try:
     receipt['workers'][name]['state']='active'
     receipt['state']='public-seo-release-verified'
     receipt['story_in_current_snapshot_sitemap']=origin+'/project.html' in locs
-    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Main pages and checkout unchanged','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; owner may need to regenerate']
+    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Homepage introduction verified; product pages and checkout unchanged','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; owner may need to regenerate']
     save()
     print('SEO RELEASE VERIFIED',json.dumps(receipt,ensure_ascii=False),flush=True)
 except Exception as e:
