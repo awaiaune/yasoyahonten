@@ -83,3 +83,64 @@ print('ASSETS',len(allres),'failed',bad,flush=True)
 print('PRODUCT LINKS',json.dumps({p:sorted(set(paths)&links) for p,links in all_links.items()},ensure_ascii=False),flush=True)
 assert not bad,'Public resource failures'
 print('PUBLIC STATIC SEO VERIFIED',flush=True)
+
+
+# Expanded URL normalization audit: observe first, do not alter the storefront.
+import hashlib
+def inspect_url(url, agent='Mozilla/5.0 YasoyaStaticCheck'):
+    trail=[]
+    for _ in range(8):
+        req=urllib.request.Request(url,headers={'User-Agent':agent,'Cache-Control':'no-cache'})
+        try: res=opener.open(req,timeout=15)
+        except urllib.error.HTTPError as e: res=e
+        except (urllib.error.URLError,TimeoutError) as e:
+            return trail, None, {}, b'', str(e)
+        with res:
+            status=res.status
+            headers={k.lower():v for k,v in res.headers.items()}
+            body=res.read()
+        trail.append({'url':url,'status':status,'location':headers.get('location','')})
+        if status not in (301,302,303,307,308) or not headers.get('location'):
+            return trail,status,headers,body,None
+        target=urljoin(url,headers['location'])
+        if target in [entry['url'] for entry in trail]:
+            return trail,status,headers,body,'redirect loop'
+        if urlsplit(target).hostname not in ('yasoyahonten.awaiaune.com','awaiaune.com','www.awaiaune.com'):
+            return trail,status,headers,body,'external redirect not followed'
+        url=target
+    return trail,status,headers,body,'too many redirects'
+
+print('EXPANDED URL AUDIT',flush=True)
+groups={
+    'home':['/','/index.html'],
+    'shop':['/products','/products/','/products.html'],
+    'lemonbalm':['/products/lemonbalm10.html','/products/lemonbalm10','/products/lemonbalm10/','/products/lemonbalm.html','/products/lemonbalm','/products/lemonbalm/'],
+    'yomogi':['/products/yomogi10.html','/products/yomogi10','/products/yomogi10/','/products/yomogi.html','/products/yomogi','/products/yomogi/'],
+    'retired':['/products/goldenrod.html','/products/goldenrod','/products/goldenrod/'],
+    'story':['/project.html','/project','/project/'],
+    'contact':['/contact.html','/contact'],
+    'legal':['/tokushoho.html','/tokushoho','/privacy-policy.html','/privacy-policy'],
+    'missing':['/seo-audit-nonexistent-20261217']
+}
+for group, variants in groups.items():
+    for p in variants:
+        trail,status,headers,body,error=inspect_url(origin+p)
+        x=parse(body) if status==200 and 'text/html' in headers.get('content-type','') else None
+        result={'group':group,'path':p,'trail':trail,'final_status':status,'error':error,
+                'canonical':x.canonical if x else [],
+                'noindex':bool((x and x.noindex) or 'noindex' in headers.get('x-robots-tag','').lower()),
+                'title':' '.join(x.title) if x else '',
+                'snapshot':headers.get('x-yasoya-storefront',''),
+                'html_sha256':hashlib.sha256(body).hexdigest() if x else '',
+                'content_chars':len(''.join(x.text)) if x else 0}
+        print('URL_AUDIT',json.dumps(result,ensure_ascii=False),flush=True)
+        if x and p in ('/','/products','/products/lemonbalm10.html','/products/yomogi10.html','/project.html'):
+            print('PUBLIC_TEXT',p,' '.join(x.text)[:3500],flush=True)
+            internal=sorted(set(urljoin(origin+p,l) for l in x.links if urlsplit(urljoin(origin+p,l)).hostname==urlsplit(origin).hostname))
+            print('INTERNAL_LINKS',p,json.dumps(internal,ensure_ascii=False),flush=True)
+for u in ('http://yasoyahonten.awaiaune.com/','https://awaiaune.com/'):
+    trail,status,headers,body,error=inspect_url(u)
+    x=parse(body) if status==200 and 'text/html' in headers.get('content-type','') else None
+    links=sorted(set(urljoin(trail[-1]['url'],l) for l in x.links if urlsplit(urljoin(trail[-1]['url'],l)).hostname=='yasoyahonten.awaiaune.com')) if x else []
+    print('EXTERNAL_AUDIT',json.dumps({'url':u,'trail':trail,'status':status,'error':error,'canonical':x.canonical if x else [],'shop_links':links},ensure_ascii=False),flush=True)
+print('EXPANDED AUDIT COMPLETE (observations only; no production writes)',flush=True)
