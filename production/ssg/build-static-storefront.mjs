@@ -22,6 +22,7 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
       const oldCopy = '八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。';
       const newCopy = '八草屋本店は、愛知県の古民家での暮らしから生まれました。庭では土を耕さず、肥料を施さない自然農を大切にしながら植物を育てています。収穫した葉は自然乾燥させ、選別してお届けしています。身近な植物の香りや味わいを、日々の一杯のお茶として楽しんでいただけたらと思います。';
       body = body.replace(oldCopy,()=>newCopy);
+      body = body.replace('収穫した葉は時間をかけて自然乾燥させ、選別してお届けしています。','収穫した葉は自然乾燥させ、選別してお届けしています。');
     }
     const canonical = '<link rel="canonical" href="'+origin+u.pathname+'">';
     const stripped = body.replace(/<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/gi,'');
