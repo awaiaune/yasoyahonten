@@ -191,7 +191,7 @@ async function compile() {
   const sitemapAnchor = 'const urls = [origin + "/", shop];';
   if (source.split(sitemapAnchor).length !== 2) throw Error('Unexpected sitemap baseline');
   source = source.replace(sitemapAnchor,'const urls = [origin + "/", shop, origin + "/project.html"];');
-  source = source.replace(anchor,wrapper).replace(/^\/\/# sourceMappingURL=.*$/m,'');
+  source = source.replace(anchor,()=>wrapper).replace(/^\/\/# sourceMappingURL=.*$/m,'');
   await writeFile(outUrl,source);
   const check = spawnSync(process.execPath,['--check',fileURLToPath(outUrl)],{stdio:'inherit'});
   if (check.status !== 0) throw Error('Worker syntax check failed');
