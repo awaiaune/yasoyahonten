@@ -48,6 +48,8 @@ urls=[e.text for e in ET.fromstring(xml).iter() if e.tag.split('}')[-1]=='loc']
 assert urls and len(urls)==len(set(urls)) and all(u.startswith(origin+'/') for u in urls)
 paths=[urlsplit(u).path for u in urls]
 assert '/' in paths and '/products' in paths
+print('SITEMAP_URLS',json.dumps(urls,ensure_ascii=False),flush=True)
+assert set(['/','/products','/products/lemonbalm10.html','/products/yomogi10.html','/project.html']).issubset(paths),'Expected public pages missing from sitemap'
 h,robots,_=static('/robots.txt')
 assert ('Sitemap: '+origin+'/sitemap.xml').encode() in robots
 print('ROBOTS',robots.decode(),flush=True)
@@ -57,6 +59,8 @@ for p in paths:
     x=parse(b);dates.add(h['x-yasoya-snapshot-at'])
     assert x.canonical==[origin+p] and not x.noindex and 'noindex' not in h.get('x-robots-tag','').lower(),p
     assert x.title and x.description and x.h1,p
+    if p in ('/','/project.html'):assert '愛知県西尾市' in ''.join(x.text),p
+    if p=='/project.html':assert '収穫した葉は自然乾燥させ、選別してお届けしています。' in ''.join(x.text),p
     h2,b2,_=static(p,'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)')
     assert b==b2,p
     hh,empty,_=static(p,method='HEAD');assert not empty and hh['x-yasoya-snapshot-at']==h['x-yasoya-snapshot-at']
@@ -69,7 +73,11 @@ print('SNAPSHOT',next(iter(dates)),'canonical pages',len(paths),flush=True)
 for p in ['/project.html','/contact.html','/tokushoho.html','/privacy-policy.html']:
     s,h,b,ms=get(p)
     print('INFO',p,s,h.get('x-yasoya-storefront'),flush=True)
-    assert s in [200,301,302,307,308] and h.get('x-yasoya-storefront')=='static-snapshot'
+    assert s==200 and h.get('x-yasoya-storefront')=='static-snapshot'
+    assert parse(b).canonical==[origin+p],p
+    for alias in (p[:-5],p[:-5]+'/',p+'/'):
+        rs,rh,_,_=get(alias)
+        assert rs==301 and rh.get('location')==origin+p,(alias,rs,rh.get('location'))
 for p in ['/index.html','/products.html','/products/lemonbalm.html','/products/yomogi.html','/products/goldenrod.html','/checkout.html','/api/catalog']:
     s,h,b,ms=get(p);print('OTHER',p,s,h.get('location',''),h.get('x-robots-tag',''),h.get('x-yasoya-storefront','dynamic'),flush=True)
     if p in ('/index.html','/products.html','/products/lemonbalm.html','/products/yomogi.html'):assert s==301,p
