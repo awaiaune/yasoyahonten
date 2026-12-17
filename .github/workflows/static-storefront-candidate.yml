@@ -59,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'6e1f4939-ac57-4b38-a2cf-45b6f56b0add','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
+          expected={'yasoya-honten-payments':'6503fd54-a0a0-4050-9ee0-8567971c8a64','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
@@ -131,7 +131,7 @@ jobs:
 
 
   release-seo-once:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release verified SEO info normalization to public Worker' }}
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release approved STORY wording to public Worker' }}
     needs: [build, preflight, seo, inventory-readonly]
     runs-on: ubuntu-latest
     timeout-minutes: 10
