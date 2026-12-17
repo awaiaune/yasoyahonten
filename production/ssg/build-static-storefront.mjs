@@ -16,7 +16,13 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     const u = new URL(request.url);
     if (u.origin !== origin || !legal.includes(u.pathname) || response.status !== 200 ||
         !response.headers.get('content-type')?.includes('text/html') || request.method === 'HEAD') return response;
-    const body = await response.text();
+    let body = await response.text();
+    if (u.pathname === '/project.html') {
+      // Extend existing OUR ACTIVITY copy, keeping the layout and headings.
+      const oldCopy = '八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。';
+      const newCopy = '八草屋本店は、愛知県の古民家での暮らしから生まれました。庭では土を耕さず、肥料を施さない自然農を大切にしながら植物を育てています。収穫した葉は時間をかけて自然乾燥させ、選別してお届けしています。身近な植物の香りや味わいを、日々の一杯のお茶として楽しんでいただけたらと思います。';
+      body = body.replace(oldCopy,()=>newCopy);
+    }
     const canonical = '<link rel="canonical" href="'+origin+u.pathname+'">';
     const stripped = body.replace(/<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/gi,'');
     const updated = stripped.replace(/<\/head\s*>/i,canonical+'\n$&');
@@ -231,7 +237,7 @@ async function compile() {
 async function test() {
   const origin='https://example.test';
   const sitemap='<urlset><url><loc>'+origin+'/</loc></url><url><loc>'+origin+'/products</loc></url><url><loc>'+origin+'/products/lemonbalm10.html</loc></url><url><loc>'+origin+'/project.html</loc></url></urlset>';
-  const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+'</body></html>';
+  const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+(p==='/project.html'?'<p>八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。</p>':'')+'</body></html>';
   let stored=null, dynamicCalls=0, writes=0, fail=false, version='1';
   const bucket={async head(){return stored&&{etag:'current'}}, async put(key,payload){stored=payload;writes++;return {etag:'current'}}, async get(){return stored&&{size:stored.length,json:async()=>JSON.parse(stored)}}};
   const dynamic={async fetch(req){dynamicCalls++;const p=new URL(req.url).pathname;
@@ -262,6 +268,7 @@ async function test() {
     const body=await r.text();
     assert.equal([...body.matchAll(/rel="canonical"/g)].length,1);
     assert.ok(body.includes('href="'+origin+p+'"'));
+    if (p==='/project.html') {assert.ok(body.includes('愛知県の古民家での暮らし'));assert.equal(body.split('土を耕さず').length,2);}
   }
   assert.ok((await (await worker.fetch(new Request(origin+'/sitemap.xml'),env,{})).text()).includes(origin+'/project.html'));
   const head=await worker.fetch(new Request(origin+'/',{method:'HEAD'}),env,{});assert.equal(await head.text(),'');
