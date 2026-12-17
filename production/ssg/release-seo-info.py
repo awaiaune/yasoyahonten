@@ -97,7 +97,7 @@ def prepare(name,baseline,module,count,add):
         assert n and d is not None
         parts.append((n,d,p.get_content_type(),p.get_filename() or n))
     base=pathlib.Path('production',module).read_bytes()
-    matches=[p for p in parts if sha(p[1])=='57c3b16cf862f18a3c9586c4daec533f02fe183a75f49ee3bfcc017a4b33afac']
+    matches=[p for p in parts if sha(p[1])=='2745b72d44b01fa4cb27a0a3ccbf9d2fcbc055a33cf39f0dbf15b2eae18bb53c']
     assert len(matches)==1,'Saved module does not match live bytes: '+name
     base=matches[0][1]
     main=matches[0][0]
@@ -135,7 +135,7 @@ def prepare(name,baseline,module,count,add):
 
 # Public Worker only. No admin change, no database or snapshot write.
 name='yasoya-honten-payments'
-baseline='f53bcf4e-f1f6-4a71-86f1-aa7b15e100ba'
+baseline='3573933d-e6da-4936-a1d9-62726708c10f'
 admin_baseline='1e552f3d-59a0-40d5-9dd5-5f77eae91acb'
 assert active(name)==baseline and active('yasoya-honten-admin')==admin_baseline
 mainpages=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -157,8 +157,8 @@ try:
                 same(p,before[p],public(p))
             home=public('/')
             indexable('/',home)
-            old_copy='八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。'
-            new_copy='愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
+            old_copy='愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
+            new_copy='愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
             assert ''.join(html(home).text)==''.join(html(before['/']).text).replace(old_copy,new_copy)
             assert new_copy in ''.join(html(home).text)
             assert public('/',ua='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)')['body']==home['body']
@@ -166,7 +166,7 @@ try:
                 r=public(p);indexable(p,r)
                 assert html(r).canonical==[origin+p]
                 if p=='/project.html':
-                    assert '愛知県の古民家での暮らし' in ''.join(html(r).text)
+                    assert '愛知県西尾市の古民家での暮らし' in ''.join(html(r).text)
                     assert '土を耕さず' in ''.join(html(r).text)
                     assert '収穫した葉は自然乾燥させ、選別してお届けしています。' in ''.join(html(r).text)
                     assert '収穫した葉は時間をかけて' not in ''.join(html(r).text)
