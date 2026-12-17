@@ -19,8 +19,8 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     let body = await response.text();
     if (u.pathname === '/') {
       const previous = '八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。';
-      const approvedContext = '愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。';
-      const updated = body.replace(previous,()=>approvedContext);
+      const approvedContext = '愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。';
+      const updated = body.replace(previous,()=>approvedContext).replace('愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。',()=>approvedContext);
       const headers = new Headers(response.headers);
       if (updated !== body) for (const k of ['content-length','content-encoding','etag','last-modified']) headers.delete(k);
       return new Response(updated,{status:response.status,headers});
@@ -28,8 +28,8 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     if (u.pathname === '/project.html') {
       // Extend existing OUR ACTIVITY copy, keeping the layout and headings.
       const oldCopy = '八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。';
-      const newCopy = '八草屋本店は、愛知県の古民家での暮らしから生まれました。庭では土を耕さず、肥料を施さない自然農を大切にしながら植物を育てています。収穫した葉は自然乾燥させ、選別してお届けしています。身近な植物の香りや味わいを、日々の一杯のお茶として楽しんでいただけたらと思います。';
-      body = body.replace(oldCopy,()=>newCopy);
+      const newCopy = '八草屋本店は、愛知県西尾市の古民家での暮らしから生まれました。庭では土を耕さず、肥料を施さない自然農を大切にしながら植物を育てています。収穫した葉は自然乾燥させ、選別してお届けしています。身近な植物の香りや味わいを、日々の一杯のお茶として楽しんでいただけたらと思います。';
+      body = body.replace(oldCopy,()=>newCopy).replace('八草屋本店は、愛知県の古民家での暮らしから生まれました。','八草屋本店は、愛知県西尾市の古民家での暮らしから生まれました。');
       body = body.replace('収穫した葉は時間をかけて自然乾燥させ、選別してお届けしています。','収穫した葉は自然乾燥させ、選別してお届けしています。');
     }
     const canonical = '<link rel="canonical" href="'+origin+u.pathname+'">';
@@ -269,7 +269,7 @@ async function test() {
   }
   assert.equal(dynamicCalls,before);
   const homeText = await (await worker.fetch(new Request(origin+'/'),env,{})).text();
-  assert.ok(homeText.includes('愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'));
+  assert.ok(homeText.includes('愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'));
   assert.equal(homeText.split('植物ごとの香りと味わいを').length,2);
   for (const p of ['/project','/project/','/project.html/','/contact','/contact/','/tokushoho','/privacy-policy']) {
     const r=await worker.fetch(new Request(origin+p+'?utm_source=test'),env,{});
@@ -280,7 +280,7 @@ async function test() {
     const body=await r.text();
     assert.equal([...body.matchAll(/rel="canonical"/g)].length,1);
     assert.ok(body.includes('href="'+origin+p+'"'));
-    if (p==='/project.html') {assert.ok(body.includes('愛知県の古民家での暮らし'));assert.equal(body.split('土を耕さず').length,2);}
+    if (p==='/project.html') {assert.ok(body.includes('愛知県西尾市の古民家での暮らし'));assert.equal(body.split('土を耕さず').length,2);}
   }
   assert.ok((await (await worker.fetch(new Request(origin+'/sitemap.xml'),env,{})).text()).includes(origin+'/project.html'));
   const head=await worker.fetch(new Request(origin+'/',{method:'HEAD'}),env,{});assert.equal(await head.text(),'');
