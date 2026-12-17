@@ -59,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'3573933d-e6da-4936-a1d9-62726708c10f','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
+          expected={'yasoya-honten-payments':'d777e884-6c15-4dbd-a40e-7735fcf6772a','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
@@ -128,32 +128,3 @@ jobs:
               for m in re.finditer(r'/api/inventory|/api/quote|setInterval\s*\(|1800000|3600000|30\s*\*\s*60|60\s*\*\s*60|visibilitychange|inventoryCache|stockCache',s,re.I):
                   print(s[max(0,m.start()-150):m.end()+220].replace('\n',' ')[:420])
           PY
-
-
-  release-seo-once:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release approved Nishio city origin' }}
-    needs: [build, preflight, seo, inventory-readonly]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: yasoya-public-production-release
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Rebuild and test candidate
-        run: node production/ssg/build-static-storefront.mjs
-      - name: Release public Worker only with baseline verification and rollback
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python3 production/ssg/release-seo-info.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: seo-info-release-receipt
-          path: report/static-release.json
-          if-no-files-found: warn
-          retention-days: 14
