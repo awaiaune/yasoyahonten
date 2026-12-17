@@ -14,9 +14,17 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
   const infoAliases = new Map(legal.flatMap(p => [[p.slice(0,-5),p],[p.slice(0,-5)+'/',p],[p+'/',p]]));
   async function infoCanonical(request, response, origin) {
     const u = new URL(request.url);
-    if (u.origin !== origin || !legal.includes(u.pathname) || response.status !== 200 ||
+    if (u.origin !== origin || !(legal.includes(u.pathname) || u.pathname === '/') || response.status !== 200 ||
         !response.headers.get('content-type')?.includes('text/html') || request.method === 'HEAD') return response;
     let body = await response.text();
+    if (u.pathname === '/') {
+      const previous = '八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。';
+      const approvedContext = '愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。';
+      const updated = body.replace(previous,()=>approvedContext);
+      const headers = new Headers(response.headers);
+      if (updated !== body) for (const k of ['content-length','content-encoding','etag','last-modified']) headers.delete(k);
+      return new Response(updated,{status:response.status,headers});
+    }
     if (u.pathname === '/project.html') {
       // Extend existing OUR ACTIVITY copy, keeping the layout and headings.
       const oldCopy = '八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。';
@@ -238,7 +246,7 @@ async function compile() {
 async function test() {
   const origin='https://example.test';
   const sitemap='<urlset><url><loc>'+origin+'/</loc></url><url><loc>'+origin+'/products</loc></url><url><loc>'+origin+'/products/lemonbalm10.html</loc></url><url><loc>'+origin+'/project.html</loc></url></urlset>';
-  const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+(p==='/project.html'?'<p>八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。</p>':'')+'</body></html>';
+  const html=p=>'<html><head><link rel="canonical" href="'+origin+p+'"></head><body><h1>Test</h1>'+('content '.repeat(100))+(p==='/project.html'?'<p>八草屋本店では、自然の中で育った植物を収穫し、乾燥・選別して届けています。</p>':'')+(p==='/'?'<p>八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。</p>':'')+'</body></html>';
   let stored=null, dynamicCalls=0, writes=0, fail=false, version='1';
   const bucket={async head(){return stored&&{etag:'current'}}, async put(key,payload){stored=payload;writes++;return {etag:'current'}}, async get(){return stored&&{size:stored.length,json:async()=>JSON.parse(stored)}}};
   const dynamic={async fetch(req){dynamicCalls++;const p=new URL(req.url).pathname;
@@ -260,6 +268,9 @@ async function test() {
     const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.status,200);assert.equal(r.headers.get('x-yasoya-storefront'),'static-snapshot');
   }
   assert.equal(dynamicCalls,before);
+  const homeText = await (await worker.fetch(new Request(origin+'/'),env,{})).text();
+  assert.ok(homeText.includes('愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'));
+  assert.equal(homeText.split('植物ごとの香りと味わいを').length,2);
   for (const p of ['/project','/project/','/project.html/','/contact','/contact/','/tokushoho','/privacy-policy']) {
     const r=await worker.fetch(new Request(origin+p+'?utm_source=test'),env,{});
     assert.equal(r.status,301);assert.equal(r.headers.get('location'),origin+(p.replace(/\/$/,'').replace(/\.html$/,'')+'.html')+'?utm_source=test');
