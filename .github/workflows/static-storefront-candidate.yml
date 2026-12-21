@@ -134,6 +134,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - name: Install temporary browser diagnostic dependencies
         run: |
           python3 -m pip install playwright==1.51.0
@@ -148,6 +149,8 @@ jobs:
           root='https://yasoyahonten.awaiaune.com'
           pages={'home':'/','shop':'/products','yomogi':'/products/yomogi10.html','lemonbalm':'/products/lemonbalm10.html','story':'/project.html'}
           scenarios=[('normal',390,844,True,False),('tall',390,1800,True,False),('font_failure',390,844,True,True),('no_js',390,844,False,False)]
+          source=pathlib.Path('production/ssg/build-static-storefront.mjs').read_text()
+          style=re.search(r"const readingStyle = '([^']+)';",source).group(1)
           result=[]
           with sync_playwright() as p:
               browser=p.chromium.launch(headless=True)
@@ -165,6 +168,14 @@ jobs:
                               return route.abort()
                           if blockfonts and u.hostname=='fonts.gstatic.com':
                               return route.abort()
+                          if req.is_navigation_request() and u.hostname=='yasoyahonten.awaiaune.com' and u.path in ('/','/project.html'):
+                              resp=route.fetch()
+                              raw=resp.text()
+                              if 'id="yasoya-reading-visibility"' not in raw:
+                                  raw=re.sub(r'</head\s*>',lambda m:style+m.group(0),raw,count=1,flags=re.I)
+                                  headers={k:v for k,v in resp.headers.items() if k.lower() not in ('content-length','content-encoding','etag','last-modified')}
+                                  return route.fulfill(status=resp.status,headers=headers,body=raw)
+                              return route.fulfill(response=resp)
                           return route.continue_()
                       context.route('**/*',route_req)
                       page=context.new_page()
@@ -183,6 +194,17 @@ jobs:
                             const faces=[...document.fonts].reduce((a,f)=>(a[f.family+':'+f.status]=(a[f.family+':'+f.status]||0)+1,a),{});
                             return {viewport:{w:innerWidth,h:innerHeight,visualWidth:visualViewport?.width,visualHeight:visualViewport?.height},document:{width:root.scrollWidth,height:root.scrollHeight},sections,hidden,faces,fonts:[...document.querySelectorAll('link[rel=stylesheet]')].map(x=>x.href).filter(x=>x.includes('fonts.googleapis.com')),visibleText:(body.innerText||'').slice(0,800)};
                           }""")
+                          if name in ('home','story'):
+                              visibility=page.evaluate("""() => {
+                                const sels=location.pathname==='/'?['h1','.v20-link-inner p']:['.v41-intro','.v41-end'];
+                                return sels.map(sel=>{const e=document.querySelector(sel);if(!e)return {sel,visible:false};for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)<0.99)return {sel,visible:false}}return {sel,visible:true}});
+                              }""")
+                              info['editorialVisibility']=visibility
+                              assert all(x['visible'] for x in visibility),visibility
+                              if case=='tall' and name=='home':
+                                  hero=next(x for x in info['sections'] if x['cls']=='hero')
+                                  assert hero['h']<=1100,hero
+                          assert info['document']['width']<=w+2,info['document']
                           info.update(case=case,page=name,status=resp.status if resp else None,fontFailures=fonts,httpErrors=http_errors,jsErrors=errors,blocked=blocked)
                           result.append(info)
                           print('BROWSER',json.dumps(info,ensure_ascii=False),flush=True)
@@ -203,5 +225,33 @@ jobs:
         with:
           name: mobile-rendering-diagnostics
           path: report/browser
+          if-no-files-found: warn
+          retention-days: 14
+
+  release-seo-once:
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release verified editorial visibility and tall mobile layout' }}
+    needs: [build, preflight, seo, inventory-readonly, browser-readonly]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: yasoya-public-production-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rebuild and test candidate
+        run: node production/ssg/build-static-storefront.mjs
+      - name: Release public Worker only with baseline verification and rollback
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 production/ssg/release-seo-info.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-info-release-receipt
+          path: report/static-release.json
           if-no-files-found: warn
           retention-days: 14
