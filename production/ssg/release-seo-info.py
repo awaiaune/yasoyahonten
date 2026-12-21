@@ -97,7 +97,7 @@ def prepare(name,baseline,module,count,add):
         assert n and d is not None
         parts.append((n,d,p.get_content_type(),p.get_filename() or n))
     base=pathlib.Path('production',module).read_bytes()
-    matches=[p for p in parts if sha(p[1])=='73cacc51063c25225a847bc573fcbbd691d805c0bac08d0a50650102b5bbdeef']
+    matches=[p for p in parts if sha(p[1])=='9635d895d77365aad8814fdd8c7265e1ef08149a9ab451e485dbbca291bbfe26']
     assert len(matches)==1,'Saved module does not match live bytes: '+name
     base=matches[0][1]
     main=matches[0][0]
@@ -135,7 +135,7 @@ def prepare(name,baseline,module,count,add):
 
 # Public Worker only. No admin change, no database or snapshot write.
 name='yasoya-honten-payments'
-baseline='d777e884-6c15-4dbd-a40e-7735fcf6772a'
+baseline='f0b51d37-ac83-4cc9-8e1e-9406c07465cc'
 admin_baseline='1e552f3d-59a0-40d5-9dd5-5f77eae91acb'
 assert active(name)==baseline and active('yasoya-honten-admin')==admin_baseline
 mainpages=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -165,6 +165,7 @@ try:
             import re
             for p in mainpages[2:]:
                 product=public(p)
+                assert b'id="yasoya-reading-visibility"' not in product['body']
                 indexable(p,product)
                 nodes=[json.loads(m.group(1)) for m in re.finditer(r'''<script\b[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script\s*>''',product['body'].decode(),re.I|re.S)]
                 item=next(n for n in nodes if n.get('@type')=='Product')
@@ -172,6 +173,8 @@ try:
                 assert item['offers'] and all(v['priceCurrency']=='JPY' and v['price']>0 for v in item['offers'])
             home=public('/')
             indexable('/',home)
+            assert home['body'].count(b'id="yasoya-reading-visibility"')==1
+            assert b'.v23-reveal,.v41-reveal{opacity:1!important' in home['body']
             old_copy='愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
             new_copy='愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
             assert ''.join(html(home).text)==''.join(html(before['/']).text).replace(old_copy,new_copy)
@@ -181,6 +184,8 @@ try:
                 r=public(p);indexable(p,r)
                 assert html(r).canonical==[origin+p]
                 if p=='/project.html':
+                    assert r['body'].count(b'id="yasoya-reading-visibility"')==1
+                    assert b'.v23-reveal,.v41-reveal{opacity:1!important' in r['body']
                     assert '愛知県西尾市の古民家での暮らし' in ''.join(html(r).text)
                     assert '土を耕さず' in ''.join(html(r).text)
                     assert '収穫した葉は自然乾燥させ、選別してお届けしています。' in ''.join(html(r).text)
@@ -207,7 +212,7 @@ try:
     receipt['workers'][name]['state']='active'
     receipt['state']='public-seo-release-verified'
     receipt['story_in_current_snapshot_sitemap']=origin+'/project.html' in locs
-    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Narrow robots inventory exception verified; product pages and checkout unchanged','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; updated product descriptions require authenticated refresh']
+    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Editorial visibility CSS verified; inventory rule and product pages and checkout preserved','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; updated product descriptions require authenticated refresh']
     save()
     print('SEO RELEASE VERIFIED',json.dumps(receipt,ensure_ascii=False),flush=True)
 except Exception as e:
