@@ -12,6 +12,9 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
   const legal = ['/project.html','/contact.html','/tokushoho.html','/privacy-policy.html'];
   // Existing navigation uses these .html URLs. Keep them; normalize alternatives.
   const infoAliases = new Map(legal.flatMap(p => [[p.slice(0,-5),p],[p.slice(0,-5)+'/',p],[p+'/',p]]));
+  // Keep editorial text visible even when the visitor never scrolls or JS fails.
+  // Preserve galleries, carousel panels and all purchase controls.
+  const readingStyle = '<style id="yasoya-reading-visibility">.reveal,.v23-reveal,.v41-reveal{opacity:1!important;transform:none!important;visibility:visible!important}@media(max-width:767px) and (min-height:1000px){.hero{min-height:min(100svh,960px)!important;height:auto!important;grid-template-rows:auto auto!important}.hero-left{min-height:390px!important}.hero-right{height:min(46svh,460px)!important}}</style>';
   async function infoCanonical(request, response, origin) {
     const u = new URL(request.url);
     if (u.origin === origin && u.pathname === '/robots.txt' && request.method !== 'HEAD' && response.status === 200 && response.headers.get('content-type')?.includes('text/plain')) {
@@ -24,12 +27,15 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
     if (u.origin !== origin || !(legal.includes(u.pathname) || u.pathname === '/') || response.status !== 200 ||
         !response.headers.get('content-type')?.includes('text/html') || request.method === 'HEAD') return response;
     let body = await response.text();
+    if ((u.pathname === '/' || u.pathname === '/project.html') && !body.includes('id="yasoya-reading-visibility"')) {
+      body = body.replace(/<\/head\s*>/i, m=>readingStyle+m);
+    }
     if (u.pathname === '/') {
       const previous = '八草屋本店の自然乾燥ハーブティー。レモンバームやヨモギなど、植物ごとの個性を、一杯のお茶に。';
       const approvedContext = '愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。';
       const updated = body.replace(previous,()=>approvedContext).replace('愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。',()=>approvedContext);
       const headers = new Headers(response.headers);
-      if (updated !== body) for (const k of ['content-length','content-encoding','etag','last-modified']) headers.delete(k);
+      for (const k of ['content-length','content-encoding','etag','last-modified']) headers.delete(k);
       return new Response(updated,{status:response.status,headers});
     }
     if (u.pathname === '/project.html') {
@@ -280,6 +286,13 @@ async function test() {
     const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.status,200);assert.equal(r.headers.get('x-yasoya-storefront'),'static-snapshot');
   }
   assert.equal(dynamicCalls,before);
+  for (const p of ['/','/project.html']) {
+    const body=await (await worker.fetch(new Request(origin+p),env,{})).text();
+    assert.equal(body.split('id="yasoya-reading-visibility"').length,2);
+    assert.ok(body.includes('.v23-reveal,.v41-reveal{opacity:1!important'));
+  }
+  const productBody=await (await worker.fetch(new Request(origin+'/products/lemonbalm10.html'),env,{})).text();
+  assert.ok(!productBody.includes('yasoya-reading-visibility'));
   const robotText = await (await worker.fetch(new Request(origin+'/robots.txt'),env,{})).text();
   assert.equal(robotText.split('Allow: /api/inventory$').length,2);
   assert.ok(robotText.includes('Disallow: /api/\n'));
