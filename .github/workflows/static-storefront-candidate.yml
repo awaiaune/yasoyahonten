@@ -59,7 +59,7 @@ jobs:
               except urllib.error.HTTPError as e:
                   print('READ BLOCKED',path,e.code)
                   return None
-          expected={'yasoya-honten-payments':'d777e884-6c15-4dbd-a40e-7735fcf6772a','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
+          expected={'yasoya-honten-payments':'f0b51d37-ac83-4cc9-8e1e-9406c07465cc','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
           for name, baseline in expected.items():
               base='/workers/scripts/'+name
               dep=get(base+'/deployments')
@@ -130,30 +130,78 @@ jobs:
           PY
 
 
-  release-seo-once:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Release tested inventory crawl and metadata improvement' }}
-    needs: [build, preflight, seo, inventory-readonly]
+  browser-readonly:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: yasoya-public-production-release
-      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Rebuild and test candidate
-        run: node production/ssg/build-static-storefront.mjs
-      - name: Release public Worker only with baseline verification and rollback
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python3 production/ssg/release-seo-info.py
+      - name: Install temporary browser diagnostic dependencies
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Compare normal, tall and font-failure mobile rendering
+        run: |
+          mkdir -p report/browser
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          import json, pathlib, re
+          from urllib.parse import urlsplit
+          root='https://yasoyahonten.awaiaune.com'
+          pages={'home':'/','shop':'/products','yomogi':'/products/yomogi10.html','lemonbalm':'/products/lemonbalm10.html','story':'/project.html'}
+          scenarios=[('normal',390,844,True,False),('tall',390,1800,True,False),('font_failure',390,844,True,True),('no_js',390,844,False,False)]
+          result=[]
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              for case,w,h,js,blockfonts in scenarios:
+                  for name,path in pages.items():
+                      if case in ('tall','font_failure') and name not in ('home','yomogi'):continue
+                      errors=[];fonts=[];http_errors=[];blocked=[]
+                      context=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,is_mobile=True,has_touch=True,java_script_enabled=js,service_workers='block',user_agent='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36')
+                      def route_req(route):
+                          req=route.request
+                          u=urlsplit(req.url)
+                          # No Square calls, no production API calls that can write data, no admin access.
+                          if req.method not in ('GET','HEAD') or u.hostname not in ('yasoyahonten.awaiaune.com','fonts.googleapis.com','fonts.gstatic.com') or (u.hostname=='yasoyahonten.awaiaune.com' and (u.path.startswith('/admin') or (u.path.startswith('/api/') and not u.path.startswith('/api/media/')))):
+                              blocked.append({'path':u.path,'method':req.method})
+                              return route.abort()
+                          if blockfonts and u.hostname=='fonts.gstatic.com':
+                              return route.abort()
+                          return route.continue_()
+                      context.route('**/*',route_req)
+                      page=context.new_page()
+                      page.on('pageerror',lambda e:errors.append(str(e)[:300]))
+                      page.on('requestfailed',lambda req:fonts.append({'path':urlsplit(req.url).path,'failure':req.failure}) if urlsplit(req.url).hostname in ('fonts.googleapis.com','fonts.gstatic.com') else None)
+                      page.on('response',lambda r:http_errors.append({'host':urlsplit(r.url).hostname,'path':urlsplit(r.url).path,'status':r.status}) if r.status>=400 else None)
+                      try:
+                          resp=page.goto(root+path,wait_until='domcontentloaded',timeout=30000)
+                          page.wait_for_timeout(1200)
+                          page.evaluate("Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2500))])")
+                          info=page.evaluate("""() => {
+                            const rect=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,cls:String(e.className||'').slice(0,150),text:(e.innerText||'').trim().slice(0,120),x:Math.round(r.x),y:Math.round(r.y+scrollY),w:Math.round(r.width),h:Math.round(r.height),height:s.height,minHeight:s.minHeight,maxHeight:s.maxHeight,opacity:s.opacity,visibility:s.visibility,display:s.display,font:s.fontFamily}};
+                            const body=document.body, root=document.documentElement;
+                            const sections=[...document.querySelectorAll('main,main>*,section,header,h1,.hero,.hero-left,.hero-right,.v30-gallery,.v30-below,.v20-link-inner')].slice(0,65).map(rect);
+                            const hidden=[...document.querySelectorAll('h1,h2,h3,p')].filter(e=>{for(let n=e;n&&n!==body;n=n.parentElement){let s=getComputedStyle(n);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return true}return false}).map(e=>(e.textContent||'').trim().slice(0,100)).filter(Boolean).slice(0,25);
+                            const faces=[...document.fonts].reduce((a,f)=>(a[f.family+':'+f.status]=(a[f.family+':'+f.status]||0)+1,a),{});
+                            return {viewport:{w:innerWidth,h:innerHeight,visualWidth:visualViewport?.width,visualHeight:visualViewport?.height},document:{width:root.scrollWidth,height:root.scrollHeight},sections,hidden,faces,fonts:[...document.querySelectorAll('link[rel=stylesheet]')].map(x=>x.href).filter(x=>x.includes('fonts.googleapis.com')),visibleText:(body.innerText||'').slice(0,800)};
+                          }""")
+                          info.update(case=case,page=name,status=resp.status if resp else None,fontFailures=fonts,httpErrors=http_errors,jsErrors=errors,blocked=blocked)
+                          result.append(info)
+                          print('BROWSER',json.dumps(info,ensure_ascii=False),flush=True)
+                          if name in ('home','yomogi'):
+                              page.screenshot(path='report/browser/'+case+'-'+name+'.png',full_page=True,timeout=15000,animations='disabled')
+                      except Exception as e:
+                          result.append({'case':case,'page':name,'error':str(e)[:500]})
+                          print('BROWSER ERROR',case,name,str(e)[:500],flush=True)
+                      finally:
+                          context.close()
+              browser.close()
+          pathlib.Path('report/browser/results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          assert len(result)==14, len(result)
+          assert all('error' not in x and x.get('status')==200 for x in result), 'Browser diagnostic incomplete'
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: seo-info-release-receipt
-          path: report/static-release.json
+          name: mobile-rendering-diagnostics
+          path: report/browser
           if-no-files-found: warn
           retention-days: 14
