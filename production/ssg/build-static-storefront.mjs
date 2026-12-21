@@ -14,6 +14,13 @@ function staticStorefrontRuntime(dynamic, identity, catalogVersion, authorizeAdm
   const infoAliases = new Map(legal.flatMap(p => [[p.slice(0,-5),p],[p.slice(0,-5)+'/',p],[p+'/',p]]));
   async function infoCanonical(request, response, origin) {
     const u = new URL(request.url);
+    if (u.origin === origin && u.pathname === '/robots.txt' && request.method !== 'HEAD' && response.status === 200 && response.headers.get('content-type')?.includes('text/plain')) {
+      const body = await response.text();
+      const updated = body.replace(/^Allow: \/api\/inventory\$\r?\n/gm,'').replace(/^Disallow: \/api\/\r?$/m,()=> 'Disallow: /api/\nAllow: /api/inventory$');
+      const h = new Headers(response.headers);
+      for (const k of ['content-length','content-encoding','etag','last-modified']) h.delete(k);
+      return new Response(updated,{status:response.status,headers:h});
+    }
     if (u.origin !== origin || !(legal.includes(u.pathname) || u.pathname === '/') || response.status !== 200 ||
         !response.headers.get('content-type')?.includes('text/html') || request.method === 'HEAD') return response;
     let body = await response.text();
@@ -206,6 +213,11 @@ async function compile() {
   const sitemapAnchor = 'const urls = [origin + "/", shop];';
   if (source.split(sitemapAnchor).length !== 2) throw Error('Unexpected sitemap baseline');
   source = source.replace(sitemapAnchor,'const urls = [origin + "/", shop, origin + "/project.html"];');
+  // Use the published product's own introduction, never a fabricated availability value.
+  const descriptionMatches = [...source.matchAll(/^  const description = BRAND \+ .*;$/gm)];
+  if (descriptionMatches.length !== 1) throw Error('Unexpected product description baseline');
+  const descriptionLine = descriptionMatches[0][0];
+  source = source.replace(descriptionLine,()=>descriptionLine.replace('const description =','const fallbackDescription =')+'\n  const description = (typeof product.description === "string" ? product.description.trim().split(/\\n\\s*\\n/)[0].replace(/\\s+/g," ").trim() : "") || fallbackDescription;');
   source = source.replace(anchor,()=>wrapper).replace(/^\/\/# sourceMappingURL=.*$/m,'');
   await writeFile(outUrl,source);
   const check = spawnSync(process.execPath,['--check',fileURLToPath(outUrl)],{stdio:'inherit'});
@@ -252,7 +264,7 @@ async function test() {
   const dynamic={async fetch(req){dynamicCalls++;const p=new URL(req.url).pathname;
     if(fail&&p==='/products')return new Response('failure',{status:503});
     if(p==='/sitemap.xml')return new Response(sitemap,{headers:{'content-type':'application/xml'}});
-    if(p==='/robots.txt')return new Response('User-agent: *\nSitemap: '+origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain'}});
+    if(p==='/robots.txt')return new Response('User-agent: *\nDisallow: /admin/\nDisallow: /api/\nAllow: /api/media/\nSitemap: '+origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain'}});
     return new Response(html(p),{headers:{'content-type':'text/html'}});
   }};
   const worker=staticStorefrontRuntime(dynamic,()=>{},async()=>version,async req=>{if(req.headers.get('x-test-admin')!=='yes')throw Error('denied');});
@@ -268,6 +280,12 @@ async function test() {
     const r=await worker.fetch(new Request(origin+p),env,{});assert.equal(r.status,200);assert.equal(r.headers.get('x-yasoya-storefront'),'static-snapshot');
   }
   assert.equal(dynamicCalls,before);
+  const robotText = await (await worker.fetch(new Request(origin+'/robots.txt'),env,{})).text();
+  assert.equal(robotText.split('Allow: /api/inventory$').length,2);
+  assert.ok(robotText.includes('Disallow: /api/\n'));
+  assert.ok(robotText.includes('Disallow: /admin/\n'));
+  assert.ok(robotText.includes('Allow: /api/media/\n'));
+  assert.ok(!robotText.includes('Allow: /api/quote'));
   const homeText = await (await worker.fetch(new Request(origin+'/'),env,{})).text();
   assert.ok(homeText.includes('愛知県西尾市で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'));
   assert.equal(homeText.split('植物ごとの香りと味わいを').length,2);
