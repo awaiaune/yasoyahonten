@@ -152,3 +152,33 @@ for u in ('http://yasoyahonten.awaiaune.com/','https://awaiaune.com/'):
     links=sorted(set(urljoin(trail[-1]['url'],l) for l in x.links if urlsplit(urljoin(trail[-1]['url'],l)).hostname=='yasoyahonten.awaiaune.com')) if x else []
     print('EXTERNAL_AUDIT',json.dumps({'url':u,'trail':trail,'status':status,'error':error,'canonical':x.canonical if x else [],'shop_links':links},ensure_ascii=False),flush=True)
 print('EXPANDED AUDIT COMPLETE (observations only; no production writes)',flush=True)
+
+
+# Inspect existing production markup and styles, not the retired root assets.
+print('RENDERING AND STRUCTURED DATA AUDIT',flush=True)
+for p in paths:
+    s,h,b,_=get(p)
+    raw=b.decode()
+    structured=[]
+    for m in re.finditer(r'<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script\s*>',raw,re.I|re.S):
+        try:
+            obj=json.loads(m.group(1))
+            if isinstance(obj,dict):
+                structured.append({k:obj[k] for k in ('@type','name','description','image','offers','url') if k in obj})
+        except ValueError as e:structured.append({'parse_error':str(e)})
+    viewport=re.findall(r'<meta\b[^>]*name=["\']viewport["\'][^>]*>',raw,re.I)
+    print('RENDER_MARKUP',p,json.dumps({'viewport':viewport,'structured':structured,'csp':h.get('content-security-policy','')},ensure_ascii=False),flush=True)
+    for u in sorted(set(urljoin(origin+p,x) for x in parse(b).resources)):
+        if urlsplit(u).path.endswith('.css') and urlsplit(u).hostname==urlsplit(origin).hostname:
+            v=urlsplit(u)
+            st,hh,css,_=get(v.path+('?' +v.query if v.query else ''))
+            if st!=200:continue
+            if p=='/' or 'managed-product' in v.path:
+                content=css.decode(errors='replace')
+                matches=[]
+                for rule in re.finditer(r'([^{}]{1,260})\{([^{}]{0,2000})\}',content):
+                    sel,props=rule.groups()
+                    if re.search(r'\b(?:min-|max-)?height\s*:[^;}]*(?:vh|svh|dvh)|\bfont-size\s*:[^;}]*(?:vh|vw)|\bopacity\s*:\s*0(?:[;\s]|$)',props,re.I):
+                        matches.append((sel.strip()[-160:],props.strip()[:250]))
+                print('RENDER_CSS',v.path,json.dumps(matches[:45],ensure_ascii=False),flush=True)
+print('RENDERING AUDIT COMPLETE',flush=True)
