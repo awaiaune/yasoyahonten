@@ -97,7 +97,7 @@ def prepare(name,baseline,module,count,add):
         assert n and d is not None
         parts.append((n,d,p.get_content_type(),p.get_filename() or n))
     base=pathlib.Path('production',module).read_bytes()
-    matches=[p for p in parts if sha(p[1])=='2745b72d44b01fa4cb27a0a3ccbf9d2fcbc055a33cf39f0dbf15b2eae18bb53c']
+    matches=[p for p in parts if sha(p[1])=='73cacc51063c25225a847bc573fcbbd691d805c0bac08d0a50650102b5bbdeef']
     assert len(matches)==1,'Saved module does not match live bytes: '+name
     base=matches[0][1]
     main=matches[0][0]
@@ -135,7 +135,7 @@ def prepare(name,baseline,module,count,add):
 
 # Public Worker only. No admin change, no database or snapshot write.
 name='yasoya-honten-payments'
-baseline='3573933d-e6da-4936-a1d9-62726708c10f'
+baseline='d777e884-6c15-4dbd-a40e-7735fcf6772a'
 admin_baseline='1e552f3d-59a0-40d5-9dd5-5f77eae91acb'
 assert active(name)==baseline and active('yasoya-honten-admin')==admin_baseline
 mainpages=['/','/products','/products/lemonbalm10.html','/products/yomogi10.html']
@@ -153,8 +153,23 @@ try:
     activate(name,vid)
     for attempt in range(6):
         try:
-            for p in mainpages[1:]+['/robots.txt','/checkout.html','/products/goldenrod.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/home-bundle.css']:
+            for p in mainpages+['/checkout.html','/products/goldenrod.html','/js/cart.js','/js/store-config.js','/js/managed-product.js','/css/home-bundle.css']:
                 same(p,before[p],public(p))
+            robots=public('/robots.txt')
+            assert robots['status']==200 and 'text/plain' in robots['headers'].get('content-type','')
+            expected=before['/robots.txt']['body'].decode().replace('Allow: /api/inventory$\n','').replace('Disallow: /api/\n','Disallow: /api/\nAllow: /api/inventory$\n')
+            assert robots['body'].decode()==expected
+            assert 'Disallow: /admin/' in expected and 'Allow: /api/media/' in expected
+            assert 'Allow: /api/quote' not in expected
+            # Existing public JSON-LD must remain valid. New description is written on the next authenticated site refresh.
+            import re
+            for p in mainpages[2:]:
+                product=public(p)
+                indexable(p,product)
+                nodes=[json.loads(m.group(1)) for m in re.finditer(r'''<script\b[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script\s*>''',product['body'].decode(),re.I|re.S)]
+                item=next(n for n in nodes if n.get('@type')=='Product')
+                assert item['url']==origin+p and item['image'] and item['description']
+                assert item['offers'] and all(v['priceCurrency']=='JPY' and v['price']>0 for v in item['offers'])
             home=public('/')
             indexable('/',home)
             old_copy='愛知県で育ったレモンバームやヨモギを収穫し、自然乾燥させてお届けします。土を耕さず、肥料を施さない自然農を大切に。植物ごとの香りと味わいを、日々の一杯のお茶に。'
@@ -179,7 +194,7 @@ try:
                 indexable(p,bot);assert bot['body']==r['body']
             sitemap=public('/sitemap.xml');assert sitemap['status']==200
             locs=[e.text for e in ET.fromstring(sitemap['body']).iter() if e.tag.split('}')[-1]=='loc']
-            assert set(locs) in [set(origin+p for p in mainpages),set(origin+p for p in mainpages+['/project.html'])]
+            assert set(locs)==set(origin+p for p in mainpages+['/project.html'])
             assert public('/api/catalog')['status']==200
             assert public('/admin/',host=admin_origin)['status'] in [301,302,303,307,308,401,403]
             assert public('/api/admin/storefront/static-publication',method='POST')['status'] in [403,404]
@@ -192,7 +207,7 @@ try:
     receipt['workers'][name]['state']='active'
     receipt['state']='public-seo-release-verified'
     receipt['story_in_current_snapshot_sitemap']=origin+'/project.html' in locs
-    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Homepage introduction verified; product pages and checkout unchanged','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; owner may need to regenerate']
+    receipt['checks']=['All 46 original public bindings and ASSETS retained','Admin Worker unchanged','Narrow robots inventory exception verified; product pages and checkout unchanged','Four information pages canonicalized and aliases redirect','STORY content verified','Existing R2 snapshot retained; updated product descriptions require authenticated refresh']
     save()
     print('SEO RELEASE VERIFIED',json.dumps(receipt,ensure_ascii=False),flush=True)
 except Exception as e:
