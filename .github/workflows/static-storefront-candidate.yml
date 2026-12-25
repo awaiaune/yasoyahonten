@@ -1,0 +1,232 @@
+name: Static storefront candidate
+on:
+  push:
+    branches: [work/static-storefront-20261214]
+    paths:
+      - 'production/**'
+      - '.github/workflows/static-storefront-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test and build both Worker candidates
+        run: node production/ssg/build-static-storefront.mjs
+      - name: Record candidate checksums
+        run: |
+          cd production
+          sha256sum storefront-worker.static-candidate.mjs admin-worker.static-candidate.mjs > static-candidate.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-storefront-candidates
+          path: |
+            production/storefront-worker.static-candidate.mjs
+            production/admin-worker.static-candidate.mjs
+            production/static-candidate.sha256
+            production/ssg/README.md
+          if-no-files-found: error
+          retention-days: 14
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current Cloudflare configuration (no changes)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          account=os.environ.get('CF_ACCOUNT_ID')
+          token=os.environ.get('CF_API_TOKEN')
+          if not account or not token:
+              raise SystemExit('Cloudflare credentials not available to this workflow')
+          root='https://api.cloudflare.com/client/v4/accounts/'+account
+          def get(path):
+              try:
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      obj=json.load(r)
+                  if not obj.get('success'): raise RuntimeError('API rejected read')
+                  return obj['result']
+              except urllib.error.HTTPError as e:
+                  print('READ BLOCKED',path,e.code)
+                  return None
+          expected={'yasoya-honten-payments':'5aa190ff-13fa-4937-b2a8-582f8467d3fd','yasoya-honten-admin':'1e552f3d-59a0-40d5-9dd5-5f77eae91acb'}
+          for name, baseline in expected.items():
+              base='/workers/scripts/'+name
+              dep=get(base+'/deployments')
+              if not dep: raise SystemExit('Cannot verify active deployment: '+name)
+              ds=dep if isinstance(dep,list) else dep.get('deployments',[])
+              if not ds: raise SystemExit('No deployments: '+name)
+              versions=ds[0].get('versions',[])
+              print(name,'active',json.dumps(versions))
+              if len(versions)!=1 or versions[0].get('version_id')!=baseline or versions[0].get('percentage')!=100:
+                  raise SystemExit('Active version differs from saved baseline; do not deploy')
+              settings=get(base+'/settings')
+              if settings is None: raise SystemExit('Settings unavailable')
+              bindings=settings.get('bindings',[])
+              print(name,'binding count',len(bindings),'ASSETS present',any(b.get('name')=='ASSETS' for b in bindings),'snapshot binding present',any(b.get('name')=='STOREFRONT_SNAPSHOTS' for b in bindings))
+              print(name,'settings keys',sorted(settings.keys()),'compatibility',settings.get('compatibility_date'),settings.get('compatibility_flags'))
+              ver=get(base+'/versions/'+baseline)
+              if ver is None: raise SystemExit('Version metadata unavailable')
+              print(name,'version metadata keys',sorted(ver.keys()),'resources keys',sorted(ver.get('resources',{}).keys()))
+              latest=get(base+'/versions')
+              if latest:
+                  items=latest if isinstance(latest,list) else latest.get('items',latest.get('versions',[]))
+                  print(name,'latest version id',items[0].get('id') if items else 'unknown')
+          for name in expected:
+              schedules=get('/workers/scripts/'+name+'/schedules')
+              if schedules is not None:
+                  items=schedules if isinstance(schedules,list) else schedules.get('schedules',[])
+                  print('CRON',name,[v.get('cron') for v in items])
+          buckets=get('/r2/buckets')
+          if buckets is not None:
+              items=buckets if isinstance(buckets,list) else buckets.get('buckets',[])
+              print('Snapshot bucket exists:',any(b.get('name')=='yasoya-storefront-snapshots' for b in items))
+          else:
+              print('R2 bucket listing unavailable; configuration requires dashboard access or suitable token')
+          print('Read-only preflight finished; no Cloudflare changes made')
+          PY
+  seo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify static public pages and all linked local resources
+        run: python3 production/ssg/verify-public.py
+  inventory-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect live browser inventory refresh code (read only)
+        run: |
+          python3 - <<'PY'
+          import urllib.request,re
+          from html.parser import HTMLParser
+          root='https://yasoyahonten.awaiaune.com'
+          class Scripts(HTMLParser):
+              def __init__(self):super().__init__();self.src=[]
+              def handle_starttag(self,t,a):
+                  d=dict(a)
+                  if t=='script' and d.get('src'):self.src.append(d['src'])
+          def read(p):
+              with urllib.request.urlopen(urllib.request.Request(root+p,headers={'User-Agent':'Mozilla/5.0 YasoyaStaticCheck'}),timeout=15) as r:return r.read().decode()
+          for p in ['/', '/products','/products/lemonbalm10.html','/checkout']:
+              x=Scripts();x.feed(read(p));print('SCRIPTS',p,x.src)
+          for p in ['/js/managed-product.js','/js/managed-storefront.js','/js/cart.js','/js/inventory.js','/js/checkout.js']:
+              try:s=read(p)
+              except Exception as e:print('UNAVAILABLE',p,str(e));continue
+              print('SCRIPT',p,'bytes',len(s))
+              for m in re.finditer(r'/api/inventory|/api/quote|setInterval\s*\(|1800000|3600000|30\s*\*\s*60|60\s*\*\s*60|visibilitychange|inventoryCache|stockCache',s,re.I):
+                  print(s[max(0,m.start()-150):m.end()+220].replace('\n',' ')[:420])
+          PY
+
+
+  browser-readonly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install temporary browser diagnostic dependencies
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Compare normal, tall and font-failure mobile rendering
+        run: |
+          mkdir -p report/browser
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          import json, pathlib, re
+          from urllib.parse import urlsplit
+          root='https://yasoyahonten.awaiaune.com'
+          pages={'home':'/','shop':'/products','yomogi':'/products/yomogi10.html','lemonbalm':'/products/lemonbalm10.html','story':'/project.html'}
+          scenarios=[('normal',390,844,True,False),('tall',390,1800,True,False),('font_failure',390,844,True,True),('no_js',390,844,False,False)]
+          result=[]
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              for case,w,h,js,blockfonts in scenarios:
+                  for name,path in pages.items():
+                      if case in ('tall','font_failure') and name not in ('home','yomogi'):continue
+                      errors=[];fonts=[];http_errors=[];blocked=[]
+                      context=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,is_mobile=True,has_touch=True,java_script_enabled=js,service_workers='block',user_agent='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36')
+                      def route_req(route):
+                          req=route.request
+                          u=urlsplit(req.url)
+                          # No Square calls, no production API calls that can write data, no admin access.
+                          if req.method not in ('GET','HEAD') or u.hostname not in ('yasoyahonten.awaiaune.com','fonts.googleapis.com','fonts.gstatic.com') or (u.hostname=='yasoyahonten.awaiaune.com' and (u.path.startswith('/admin') or (u.path.startswith('/api/') and not u.path.startswith('/api/media/')))):
+                              blocked.append({'path':u.path,'method':req.method})
+                              return route.abort()
+                          if blockfonts and u.hostname=='fonts.gstatic.com':
+                              return route.abort()
+                          return route.continue_()
+                      context.route('**/*',route_req)
+                      page=context.new_page()
+                      page.on('pageerror',lambda e:errors.append(str(e)[:300]))
+                      page.on('requestfailed',lambda req:fonts.append({'path':urlsplit(req.url).path,'failure':req.failure}) if urlsplit(req.url).hostname in ('fonts.googleapis.com','fonts.gstatic.com') else None)
+                      page.on('response',lambda r:http_errors.append({'host':urlsplit(r.url).hostname,'path':urlsplit(r.url).path,'status':r.status}) if r.status>=400 else None)
+                      try:
+                          resp=page.goto(root+path,wait_until='domcontentloaded',timeout=30000)
+                          page.wait_for_timeout(1200)
+                          page.evaluate("Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2500))])")
+                          info=page.evaluate("""() => {
+                            const rect=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,cls:String(e.className||'').slice(0,150),text:(e.innerText||'').trim().slice(0,120),x:Math.round(r.x),y:Math.round(r.y+scrollY),w:Math.round(r.width),h:Math.round(r.height),height:s.height,minHeight:s.minHeight,maxHeight:s.maxHeight,opacity:s.opacity,visibility:s.visibility,display:s.display,font:s.fontFamily}};
+                            const body=document.body, root=document.documentElement;
+                            const sections=[...document.querySelectorAll('main,main>*,section,header,h1,.hero,.hero-left,.hero-right,.v30-gallery,.v30-below,.v20-link-inner')].slice(0,65).map(rect);
+                            const hidden=[...document.querySelectorAll('h1,h2,h3,p')].filter(e=>{for(let n=e;n&&n!==body;n=n.parentElement){let s=getComputedStyle(n);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return true}return false}).map(e=>(e.textContent||'').trim().slice(0,100)).filter(Boolean).slice(0,25);
+                            const faces=[...document.fonts].reduce((a,f)=>(a[f.family+':'+f.status]=(a[f.family+':'+f.status]||0)+1,a),{});
+                            return {viewport:{w:innerWidth,h:innerHeight,visualWidth:visualViewport?.width,visualHeight:visualViewport?.height},document:{width:root.scrollWidth,height:root.scrollHeight},sections,hidden,faces,fonts:[...document.querySelectorAll('link[rel=stylesheet]')].map(x=>x.href).filter(x=>x.includes('fonts.googleapis.com')),visibleText:(body.innerText||'').slice(0,800)};
+                          }""")
+                          # Inspect the actual deployed document, never inject candidate styles.
+                          seo=page.evaluate("""() => ({title:document.title,canonical:[...document.querySelectorAll('link[rel=canonical]')].map(e=>e.href),robots:[...document.querySelectorAll('meta[name=robots],meta[name=googlebot]')].map(e=>e.content),lang:document.documentElement.lang,links:[...new Set([...document.querySelectorAll('a[href]')].map(e=>e.href).filter(h=>h.startsWith(location.origin+'/')))],ld:[...document.querySelectorAll('script[type="application/ld+json"]')].map(e=>{try{return JSON.parse(e.textContent)}catch{return null}}),style:!!document.querySelector('#yasoya-reading-visibility')})""")
+                          info['renderedSeo']=seo
+                          assert seo['canonical']==[root+path],seo['canonical']
+                          assert not any('noindex' in v.lower() for v in seo['robots']),seo['robots']
+                          assert seo['title'] and seo['lang'].lower().startswith('ja'),seo['lang']
+                          assert all(v is not None for v in seo['ld'])
+                          if name in ('home','shop'):
+                              assert all(root+x in seo['links'] for x in (pages['yomogi'],pages['lemonbalm'])),seo['links']
+                          if name in ('yomogi','lemonbalm'):
+                              assert any(v.get('@type')=='Product' and v.get('image') and v.get('offers') for v in seo['ld'] if isinstance(v,dict))
+                          if name in ('home','story'):
+                              assert seo['style'],'Deployed style missing'
+                              visibility=page.evaluate("""() => {
+                                const sels=location.pathname==='/'?['h1','.v20-link-inner p']:['.v41-intro','.v41-end'];
+                                return sels.map(sel=>{const e=document.querySelector(sel);if(!e)return {sel,visible:false};for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)<0.99)return {sel,visible:false}}return {sel,visible:true}});
+                              }""")
+                              info['editorialVisibility']=visibility
+                              assert all(x['visible'] for x in visibility),visibility
+                              if case=='tall' and name=='home':
+                                  hero=next(x for x in info['sections'] if x['cls']=='hero')
+                                  assert hero['h']<=1100,hero
+                          assert info['document']['width']<=w+2,info['document']
+                          info.update(case=case,page=name,status=resp.status if resp else None,fontFailures=fonts,httpErrors=http_errors,jsErrors=errors,blocked=blocked)
+                          result.append(info)
+                          print('BROWSER',json.dumps(info,ensure_ascii=False),flush=True)
+                          if name in ('home','yomogi'):
+                              page.screenshot(path='report/browser/'+case+'-'+name+'.png',full_page=True,timeout=15000,animations='disabled')
+                      except Exception as e:
+                          result.append({'case':case,'page':name,'error':str(e)[:500]})
+                          print('BROWSER ERROR',case,name,str(e)[:500],flush=True)
+                      finally:
+                          context.close()
+              browser.close()
+          pathlib.Path('report/browser/results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          assert len(result)==14, len(result)
+          assert all(not x.get('jsErrors') for x in result),'Browser JavaScript errors'
+          assert all('error' not in x and x.get('status')==200 for x in result), 'Browser diagnostic incomplete'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-rendering-diagnostics
+          path: report/browser
+          if-no-files-found: warn
+          retention-days: 14
